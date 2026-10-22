@@ -44,6 +44,7 @@ importMap = [
     [ "from './vector.js", "const Vector = Me.imports.vector.Vector;" ],
     [ "from './animator.js", "const Animator = Me.imports.animator.Animator;" ],
     [ "from './autohide.js", "const AutoHide = Me.imports.autohide.AutoHide;" ],
+    [ "from './revealDwell.js", "const RevealDwell = Me.imports.revealDwell.RevealDwell;" ],
     [ "import { MonitorsConfig }", "const MonitorsConfig = Me.imports.monitors.MonitorsConfig;" ],
     [ "import { Timer }", "const Timer = Me.imports.timer.Timer;" ],
     [ "import { Style }", "const Style = Me.imports.style.Style;" ],

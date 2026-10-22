@@ -123,10 +123,13 @@ lint:
 	npx eslint .
 
 # Fast parse-only syntax check of all shipped JS (ESLint: `make lint`).
+# .js is parsed as ESM via package.json "type": "module"; node --check is
+# parse-only, so the pure dwell state machine is also run under node.
 check:
 	find . -path ./node_modules -prune -o -path ./build -prune -o -path ./tests -prune \
 		-o -path ./tools -prune -o -name '*.js' -print \
 		| xargs -n1 node --check
+	node tests/reveal_dwell_check.js
 	@echo "check: OK"
 
 # schema <-> preferences/keys.js <-> ui/*.ui <-> runtime refs. Exits 1 on
