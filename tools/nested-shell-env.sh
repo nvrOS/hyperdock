@@ -189,14 +189,35 @@ nested_shell_copy_installed() {
 	cp -R "$NESTED_SHELL_REAL_DATA_HOME/gnome-shell/extensions/$1" "$2/gnome-shell/extensions/"
 }
 
+# nested_shell_gvariant_string TEXT: TEXT as a GVariant text string literal (apostrophes and backslashes escaped).
+nested_shell_gvariant_string() {
+	printf "'%s'" "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")"
+}
+
+# nested_shell_publish_environment: tell the bus where the shell will run (UpdateActivationEnvironment, as gnome-session
+# does): a service the bus starts later (the Extensions service behind `gnome-extensions`, dconf-service) finds the nested
+# display and the shell's own config dirs (the real ones in the real-user-config mode), not the bus's private ones. Must
+# happen before the shell starts: dconf-service is activated by the shell's first settings write and keeps the dirs it got.
+nested_shell_publish_environment() {
+	_ns_env="{"
+	for _ns_pair in "WAYLAND_DISPLAY=$NESTED_SHELL_DISPLAY" "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" "HOME=$HOME" \
+		"XDG_CONFIG_HOME=$XDG_CONFIG_HOME" "XDG_DATA_HOME=$XDG_DATA_HOME" "XDG_CACHE_HOME=$XDG_CACHE_HOME" \
+		"XDG_STATE_HOME=$XDG_STATE_HOME"; do
+		_ns_env="$_ns_env$(nested_shell_gvariant_string "${_ns_pair%%=*}"): $(nested_shell_gvariant_string "${_ns_pair#*=}"), "
+	done
+	_ns_env=${_ns_env%, }
+	NESTED_SHELL_PUBLISHED="$_ns_env}"
+	gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+		--method org.freedesktop.DBus.UpdateActivationEnvironment "$NESTED_SHELL_PUBLISHED" >/dev/null 2>&1
+}
+
 # nested_shell_start LOG [VAR=VALUE...]: start the shell with core dumps off; VAR=VALUE go to the shell only. Sets SHELL_PID.
-# The shell gets its own Wayland socket name, and the bus is told where it is (UpdateActivationEnvironment, as
-# gnome-session does): a service the bus starts later (the Extensions service behind `gnome-extensions`) finds the nested
-# display, not a real one.
+# The shell gets its own Wayland socket name; see nested_shell_publish_environment.
 nested_shell_start() {
 	_ns_log=$1
 	shift
 	NESTED_SHELL_DISPLAY=d2da-nested-$$
+	nested_shell_publish_environment
 	(
 		# shellcheck disable=SC3045  # dash and bash both implement ulimit -c
 		ulimit -c 0
@@ -206,12 +227,6 @@ nested_shell_start() {
 	) >>"$_ns_log" 2>&1 &
 	SHELL_PID=$!
 	NESTED_SHELL_LOG=$_ns_log
-	# the same dirs the shell uses (the real ones in the real-user-config mode): the bus's dconf service must read and
-	# write the database the shell does
-	gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-		--method org.freedesktop.DBus.UpdateActivationEnvironment \
-		"{'WAYLAND_DISPLAY': '$NESTED_SHELL_DISPLAY', 'XDG_RUNTIME_DIR': '$XDG_RUNTIME_DIR', 'HOME': '$HOME', 'XDG_CONFIG_HOME': '$XDG_CONFIG_HOME', 'XDG_DATA_HOME': '$XDG_DATA_HOME', 'XDG_CACHE_HOME': '$XDG_CACHE_HOME', 'XDG_STATE_HOME': '$XDG_STATE_HOME'}" \
-		>/dev/null 2>&1
 }
 
 # nested_shell_alive PID: running and not a zombie (an exited, unreaped child still answers kill -0).
