@@ -81,3 +81,7 @@ Up to 1000 files of a stack are listed (it was 200); opening costs the same for 
 - Pure rules: `tests/stack_*_check.js`, `tests/thumb_queue_check.js` (run by `make test`): batches, the grid's rectangles, which cells are on screen, the thumbnail queue, the listing of a real folder (`stackFolder.js`).
 - Real input: `tools/stacks-shell.sh` boots a nested headless shell on a scratch data dir, clicks the stack items and the entries of their dropdowns with a virtual pointer (a stub `xdg-open` and stub app launchers prove the click arrived), checks the batch headers, the group's order and the single separator, and saves screenshots to `stacks-out/shots`.
 - `D2DA_STACKS_BIG=1 D2DA_STACKS_SCENARIO=stackopen tools/stacks-shell.sh` times the opening (click to first frame, click to all pictures, longest main-loop stall) on Downloads and Screenshots with a fixture of hundreds of files and real full-size PNGs (`tools/stacks-fixture.py`); `D2DA_STACKS_POSITION` (0 bottom, 1 left, 2 right, 3 top) and `D2DA_STACKS_MONITOR` (WxH) vary the dock and the screen.
+
+## What comes next
+
+Selection, keyboard, Quick Look, clipboard, drag out, drops onto stacks and the dock, folders and web links as dock items are designed in [STACK_INTERACTIONS.md](STACK_INTERACTIONS.md) (umbrella ticket [#50](https://github.com/alex-mextner/hyperdock/issues/50)).
