@@ -206,9 +206,12 @@ nested_shell_start() {
 	) >>"$_ns_log" 2>&1 &
 	SHELL_PID=$!
 	NESTED_SHELL_LOG=$_ns_log
+	# the same dirs the shell uses (the real ones in the real-user-config mode): the bus's dconf service must read and
+	# write the database the shell does
 	gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
 		--method org.freedesktop.DBus.UpdateActivationEnvironment \
-		"{'WAYLAND_DISPLAY': '$NESTED_SHELL_DISPLAY', 'XDG_RUNTIME_DIR': '$XDG_RUNTIME_DIR'}" >/dev/null 2>&1
+		"{'WAYLAND_DISPLAY': '$NESTED_SHELL_DISPLAY', 'XDG_RUNTIME_DIR': '$XDG_RUNTIME_DIR', 'HOME': '$HOME', 'XDG_CONFIG_HOME': '$XDG_CONFIG_HOME', 'XDG_DATA_HOME': '$XDG_DATA_HOME', 'XDG_CACHE_HOME': '$XDG_CACHE_HOME', 'XDG_STATE_HOME': '$XDG_STATE_HOME'}" \
+		>/dev/null 2>&1
 }
 
 # nested_shell_alive PID: running and not a zombie (an exited, unreaped child still answers kill -0).
@@ -254,7 +257,7 @@ nested_shell_wait_ready() {
 	[ -n "$NESTED_SHELL_NO_FIXTURE" ] && return 0 # the one caller that runs on the real extension dir (see smoke-shell.sh)
 	gnome-extensions enable "$NESTED_SHELL_FIXTURE_UUID" >/dev/null 2>&1
 	_ns_i=0
-	until gnome-extensions info "$NESTED_SHELL_FIXTURE_UUID" 2>/dev/null | grep -q 'State:[[:space:]]*ACTIVE'; do
+	until LC_ALL=C gnome-extensions info "$NESTED_SHELL_FIXTURE_UUID" 2>/dev/null | grep -q 'State:[[:space:]]*ACTIVE'; do
 		_ns_i=$((_ns_i + 1))
 		if [ $_ns_i -gt 40 ] || ! nested_shell_alive "$SHELL_PID"; then
 			nested_shell_check_crash
