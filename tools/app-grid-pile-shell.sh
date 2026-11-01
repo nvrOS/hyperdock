@@ -23,15 +23,15 @@
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${D2DA_PILE_OUT:-$REPO/app-grid-pile-out}
 
-if [ -z "$D2DA_PILE_INNER" ]; then
-	mkdir -p "$OUT"
-	D2DA_PILE_INNER=1 exec dbus-run-session -- "$0" "$@" 2>"$OUT/bus.log"
-fi
+. "$(dirname "$0")/nested-shell-env.sh"
+[ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"
 
 UUID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['uuid'])" "$REPO/metadata.json")
 WORK=$(mktemp -d)
 DATA=$WORK/data
 LOG=$OUT/shell.log
+nested_shell_isolate "$WORK"
+nested_shell_install_fixture "$DATA"
 mkdir -p "$DATA/gnome-shell/extensions" "$DATA/applications" "$DATA/icons-fixture" "$OUT/shots"
 : >"$LOG"
 rm -f "$OUT"/shots/*.png
@@ -58,7 +58,7 @@ python3 - "$DATA/gnome-shell/application_state" "${D2DA_PILE_USAGE:-}" <<'PY'
 import os, re, sys, time
 target, given = sys.argv[1], [i for i in sys.argv[2].split(',') if i]
 if not given:
-    state = os.path.expanduser('~/.local/share/gnome-shell/application_state')
+    state = os.path.join(os.environ['NESTED_SHELL_REAL_HOME'], '.local/share/gnome-shell/application_state')
     try:
         apps = re.findall(r'<application id="([^"]+)" score="([^"]+)"', open(state).read())
         given = [i for i, _ in sorted(apps, key=lambda a: -float(a[1]))][:12]
@@ -72,29 +72,19 @@ rows = ''.join(
 open(target, 'w').write('<?xml version="1.0"?>\n<application-state>\n  <context id="">\n%s  </context>\n</application-state>\n' % rows)
 PY
 
-XDG_DATA_HOME=$DATA \
-	D2DA_PILE_FAVORITES=${D2DA_PILE_FAVORITES:-} \
-	D2DA_PILE_APPS_DIR=$DATA/applications D2DA_PILE_NEW_ICON=$DATA/icons-fixture/calc.svg \
-	D2DA_PROBE=1 D2DA_PROBE_SCENARIO=appgrid D2DA_PROBE_SHOTS=$OUT/shots \
-	GSETTINGS_BACKEND=memory \
-	gnome-shell --headless --no-x11 --virtual-monitor 1200x800 >>"$LOG" 2>&1 &
-SHELL_PID=$!
-
-i=0
-until gnome-extensions list >/dev/null 2>&1; do
-	i=$((i + 1))
-	if [ $i -gt 60 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
-		echo "FAIL: gnome-shell did not start (see $LOG)"
-		exit 2
-	fi
-	sleep 0.5
-done
+nested_shell_start "$LOG" \
+	D2DA_PILE_FAVORITES="${D2DA_PILE_FAVORITES:-}" \
+	D2DA_PILE_APPS_DIR="$DATA/applications" D2DA_PILE_NEW_ICON="$DATA/icons-fixture/calc.svg" \
+	D2DA_PROBE=1 D2DA_PROBE_SCENARIO=appgrid D2DA_PROBE_SHOTS="$OUT/shots" \
+	GSETTINGS_BACKEND=memory
+nested_shell_wait_ready || exit 2
 gnome-extensions enable "$UUID"
 
 i=0
 while ! grep -q 'd2da-probe-scenario .*"done":true' "$LOG"; do
 	i=$((i + 1))
-	if [ $i -gt 300 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
+	if [ $i -gt 300 ] || ! nested_shell_alive "$SHELL_PID"; then
+		nested_shell_check_crash
 		echo "FAIL: scenario did not finish (see $LOG)"
 		exit 1
 	fi

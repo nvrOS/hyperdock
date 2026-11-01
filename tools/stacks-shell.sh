@@ -27,18 +27,17 @@
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${D2DA_STACKS_OUT:-$REPO/stacks-out}
 
-if [ -z "$D2DA_STACKS_INNER" ]; then
-	mkdir -p "$OUT"
-	# the nested session must never reach the real desktop (file-drops talks to Nautilus)
-	unset WAYLAND_DISPLAY DISPLAY XAUTHORITY SSH_AUTH_SOCK
-	D2DA_STACKS_INNER=1 exec dbus-run-session -- "$0" "$@" 2>"$OUT/bus.log"
-fi
+NESTED_SHELL_GEOMETRY=${D2DA_STACKS_MONITOR:-1200x800}
+. "$(dirname "$0")/nested-shell-env.sh"
+[ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"
 
 UUID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['uuid'])" "$REPO/metadata.json")
 WORK=$(mktemp -d)
 DATA=$WORK/data
 LOG=$OUT/shell.log
-mkdir -p "$DATA/gnome-shell/extensions" "$WORK/config" "$WORK/cache" "$WORK/home" "$DATA/applications" "$DATA/icons-fixture" \
+nested_shell_isolate "$WORK"
+nested_shell_install_fixture "$DATA"
+mkdir -p "$DATA/gnome-shell/extensions" "$DATA/applications" "$DATA/icons-fixture" \
 	"$WORK/bin" "$WORK/Downloads" "$WORK/Pictures/Screenshots" "$OUT/shots"
 : >"$LOG"
 rm -f "$OUT"/shots/*.png
@@ -98,33 +97,21 @@ for i in range(12):
     make(os.path.join(work, 'Pictures', 'Screenshots', 'Screenshot from 2026-10-%02d 10-%02d-00.png' % (30 - i // 6, i)), i / 20)
 EOF
 
-HOME=$WORK/home XDG_DATA_HOME=$DATA XDG_CACHE_HOME=$WORK/cache XDG_CONFIG_HOME=$WORK/config PATH="$WORK/bin:$PATH" \
-	D2DA_STACKS_OPENED=$OPENED D2DA_STACKS_VIEWS=${D2DA_STACKS_VIEWS:-} \
+nested_shell_start "$LOG" PATH="$WORK/bin:$PATH" \
+	D2DA_STACKS_OPENED="$OPENED" D2DA_STACKS_VIEWS="${D2DA_STACKS_VIEWS:-}" \
 	D2DA_STACKS_FAVORITES=d2da-visual-terminal.desktop,d2da-visual-files.desktop \
 	D2DA_STACKS_RECENTS=d2da-stack-recent-calc.desktop,d2da-stack-recent-editor.desktop,d2da-stack-recent-settings.desktop \
-	D2DA_STACKS_ONLY=${D2DA_STACKS_ONLY:-} \
-	D2DA_PROBE=1 D2DA_PROBE_SCENARIO=${D2DA_STACKS_SCENARIO:-stacks} D2DA_PROBE_SHOTS=$OUT/shots \
+	D2DA_STACKS_ONLY="${D2DA_STACKS_ONLY:-}" \
+	D2DA_PROBE=1 D2DA_PROBE_SCENARIO="${D2DA_STACKS_SCENARIO:-stacks}" D2DA_PROBE_SHOTS="$OUT/shots" \
 	GSETTINGS_BACKEND=memory \
-	D2DA_SMOKE_SETTINGS="dock-location=${D2DA_STACKS_POSITION:-0} downloads-icon=true downloads-path='$WORK/Downloads' trash-icon=true file-drops=false max-recent-items=0 recent-apps-count=20 folder-stacks='[{\"path\":\"$WORK/Pictures/Screenshots\",\"icon\":\"folder-pictures\",\"view\":\"grid\",\"sort\":\"${D2DA_STACKS_SORT:-date-added}\"}]'" \
-	prlimit --core=0 -- gnome-shell --headless --no-x11 --virtual-monitor ${D2DA_STACKS_MONITOR:-1200x800} >>"$LOG" 2>&1 &
-SHELL_PID=$!
-
-i=0
-until gnome-extensions list >/dev/null 2>&1; do
-	i=$((i + 1))
-	if [ $i -gt 60 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
-		echo "FAIL: gnome-shell did not start (see $LOG)"
-		exit 2
-	fi
-	sleep 0.5
-done
-gnome-extensions enable "$UUID"
-
+	D2DA_SMOKE_SETTINGS="dock-location=${D2DA_STACKS_POSITION:-0} downloads-icon=true downloads-path='$WORK/Downloads' trash-icon=true file-drops=false max-recent-items=0 recent-apps-count=20 folder-stacks='[{\"path\":\"$WORK/Pictures/Screenshots\",\"icon\":\"folder-pictures\",\"view\":\"grid\",\"sort\":\"${D2DA_STACKS_SORT:-date-added}\"}]'"
+nested_shell_wait_ready || exit 2
 want=$(echo "${D2DA_STACKS_SCENARIO:-stacks}" | tr ',' '\n' | grep -c .)
 i=0
 while [ "$(grep -c 'd2da-probe-scenario .*"done":true' "$LOG")" -lt "$want" ]; do
 	i=$((i + 1))
-	if [ $i -gt "${D2DA_STACKS_TIMEOUT:-240}" ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
+	if [ $i -gt "${D2DA_STACKS_TIMEOUT:-240}" ] || ! nested_shell_alive "$SHELL_PID"; then
+		nested_shell_check_crash
 		echo "FAIL: scenario did not finish (see $LOG)"
 		exit 1
 	fi

@@ -64,13 +64,22 @@ TOGGLES=${1:-5}
 LOG=${D2DA_SMOKE_LOG:-/tmp/d2da-smoke.log}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 BASELINE=${D2DA_SMOKE_BASELINE:-$REPO/agents/smoke-baseline.txt}
-FLAG="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gnome-shell-disable-extensions"
 
-if [ -z "$D2DA_SMOKE_INNER" ]; then
-	rm -f "$FLAG"
-	# dbus-daemon chatter goes to a side log, not the terminal.
-	D2DA_SMOKE_INNER=1 exec dbus-run-session -- "$0" "$TOGGLES" 2>"$LOG.bus"
+. "$(dirname "$0")/nested-shell-env.sh"
+# dbus-daemon chatter goes to a side log, not the terminal.
+[ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$LOG.bus" "$0" "$TOGGLES"
+
+WORK=$(mktemp -d)
+if [ "$D2DA_SMOKE_REAL_DCONF" = "1" ]; then
+	# the only mode that must see the user's dconf and extensions: config and data stay real, the rest is private
+	nested_shell_isolate "$WORK" real-user-config
+	export NESTED_SHELL_NO_FIXTURE=1 # the real extension dir cannot get the seat fixture: no keyboard, so no client may run
+else
+	nested_shell_isolate "$WORK"
+	nested_shell_install_fixture "$WORK/data"
+	nested_shell_copy_installed "$UUID" "$WORK/data"
 fi
+FLAG="$XDG_RUNTIME_DIR/gnome-shell-disable-extensions"
 
 : >"$LOG"
 if [ "$D2DA_SMOKE_REAL_DCONF" = "1" ]; then
@@ -93,16 +102,15 @@ if [ -n "$D2DA_SMOKE_SETTINGS" ]; then
 		echo "smoke settings: $SETTINGS"
 	fi
 fi
-D2DA_PROBE=$PROBE D2DA_SMOKE_SETTINGS=$SETTINGS GSETTINGS_BACKEND=$BACKEND \
-	MUTTER_DEBUG_DUMMY_MODE_SPECS=1200x800 \
-	gnome-shell --headless --no-x11 --virtual-monitor 1200x800 >>"$LOG" 2>&1 &
-SHELL_PID=$!
+nested_shell_start "$LOG" D2DA_PROBE="$PROBE" D2DA_SMOKE_SETTINGS="$SETTINGS" GSETTINGS_BACKEND="$BACKEND" \
+	MUTTER_DEBUG_DUMMY_MODE_SPECS=1200x800
 
 cleanup() {
 	[ "$BACKEND" = "dconf" ] && gnome-extensions enable "$UUID" >/dev/null 2>&1
 	kill "$SHELL_PID" 2>/dev/null
 	wait "$SHELL_PID" 2>/dev/null
 	rm -f "$FLAG"
+	rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM
 
@@ -141,15 +149,7 @@ wait_toggle() {
 }
 
 # Wait for the shell's extension D-Bus API (up to 30 s).
-i=0
-until gnome-extensions list >/dev/null 2>&1; do
-	i=$((i + 1))
-	if [ $i -gt 60 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
-		echo "FAIL: gnome-shell did not start (see $LOG)"
-		exit 2
-	fi
-	sleep 0.5
-done
+nested_shell_wait_ready || exit 2
 
 RESULT=0
 # In isolated mode nothing is enabled yet; enable via the shell's D-Bus API
@@ -192,11 +192,7 @@ sleep 2
 S=$(state)
 echo "state after $TOGGLES toggles: $S"
 [ "$S" = "ACTIVE" ] || { echo "FAIL: extension not ACTIVE after toggling"; RESULT=1; }
-# /proc state, not kill -0: an exited, unreaped child still answers kill -0.
-alive() {
-	[ -r "/proc/$1/status" ] && ! grep -q '^State:[[:space:]]*Z' "/proc/$1/status"
-}
-alive "$SHELL_PID" || { echo "FAIL: gnome-shell died"; RESULT=1; }
+nested_shell_alive "$SHELL_PID" || { nested_shell_check_crash; echo "FAIL: gnome-shell died"; RESULT=1; }
 
 # Stop the shell before reading the log so shutdown output is included.
 # (cleanup's real-dconf re-enable needs the shell alive: do it now)
@@ -205,11 +201,11 @@ MARK='d2da-smoke: stopping shell'
 echo "$MARK" >>"$LOG"
 kill -TERM "$SHELL_PID" 2>/dev/null
 i=0
-while alive "$SHELL_PID" && [ $i -lt 20 ]; do
+while nested_shell_alive "$SHELL_PID" && [ $i -lt 20 ]; do
 	sleep 0.5
 	i=$((i + 1))
 done
-if alive "$SHELL_PID"; then
+if nested_shell_alive "$SHELL_PID"; then
 	echo "note: gnome-shell ignored SIGTERM for 10 s; killing"
 	kill -KILL "$SHELL_PID" 2>/dev/null
 fi
