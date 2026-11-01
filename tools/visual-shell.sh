@@ -36,16 +36,16 @@ GOLDEN=$REPO/tests/visual/golden/dock-default.png
 HELPER_UUID=d2da-visual-helper@test.local
 FAVORITES=${D2DA_VISUAL_FAVORITES:-d2da-visual-terminal.desktop,d2da-visual-files.desktop,d2da-visual-calc.desktop,d2da-visual-editor.desktop,d2da-visual-settings.desktop}
 
-if [ -z "$D2DA_VISUAL_INNER" ]; then
-	mkdir -p "$OUT"
-	D2DA_VISUAL_INNER=1 exec dbus-run-session -- "$0" "$@" 2>"$OUT/bus.log"
-fi
+. "$(dirname "$0")/nested-shell-env.sh"
+[ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"
 
 UUID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['uuid'])" "$REPO/metadata.json")
 WORK=$(mktemp -d)
 DATA=$WORK/data
 SHOTS=$WORK/shots
 LOG=$OUT/shell.log
+nested_shell_isolate "$WORK"
+nested_shell_install_fixture "$DATA"
 mkdir -p "$OUT" "$DATA/gnome-shell/extensions" "$DATA/applications" "$DATA/icons-fixture" "$SHOTS"
 : >"$LOG"
 
@@ -72,22 +72,12 @@ done
 # The apps icon's pile is drawn by a separate process that can still be at work when
 # the frame is taken (a half drawn pile failed one CI run of an unchanged commit): the
 # golden is of a plain apps icon, the pile has its own scenario (app-grid-pile-shell.sh).
-XDG_DATA_HOME=$DATA D2DA_PROBE=1 GSETTINGS_BACKEND=memory \
+nested_shell_start "$LOG" D2DA_PROBE=1 GSETTINGS_BACKEND=memory \
 	D2DA_SMOKE_SETTINGS="${D2DA_SMOKE_SETTINGS:-app-grid-pile=false}" \
-	D2DA_SHOT_DIR=$SHOTS D2DA_SHOT_FAVORITES=$FAVORITES D2DA_SHOT_DELAY_MS=${D2DA_SHOT_DELAY_MS:-9000} \
-	D2DA_SHOT_SCALE=${D2DA_VISUAL_SCALE:-} D2DA_SHOT_BOUNCE=${D2DA_VISUAL_BOUNCE:-} D2DA_SHOT_NO_OVERVIEW=${D2DA_VISUAL_RUNNING:+1} D2DA_SHOT_COLOR_SCHEME=${D2DA_VISUAL_COLOR_SCHEME:-} \
-	gnome-shell --headless --no-x11 --virtual-monitor "${D2DA_VISUAL_MONITOR:-1200x800}" >>"$LOG" 2>&1 &
-SHELL_PID=$!
-
-i=0
-until gnome-extensions list >/dev/null 2>&1; do
-	i=$((i + 1))
-	if [ $i -gt 60 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
-		echo "FAIL: gnome-shell did not start (see $LOG)"
-		exit 2
-	fi
-	sleep 0.5
-done
+	D2DA_SHOT_DIR="$SHOTS" D2DA_SHOT_FAVORITES="$FAVORITES" D2DA_SHOT_DELAY_MS="${D2DA_SHOT_DELAY_MS:-9000}" \
+	D2DA_SHOT_SCALE="${D2DA_VISUAL_SCALE:-}" D2DA_SHOT_BOUNCE="${D2DA_VISUAL_BOUNCE:-}" D2DA_SHOT_NO_OVERVIEW="${D2DA_VISUAL_RUNNING:+1}" \
+	D2DA_SHOT_COLOR_SCHEME="${D2DA_VISUAL_COLOR_SCHEME:-}"
+nested_shell_wait_ready || exit 2
 
 # the dock first, then the helper whose timer takes the picture
 gnome-extensions enable "$UUID"
@@ -110,6 +100,7 @@ i=0
 until grep -q 'd2da-shot: saved' "$LOG"; do
 	i=$((i + 1))
 	if [ $i -gt 120 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
+		nested_shell_check_crash
 		echo "FAIL: no screenshot (see $LOG)"
 		grep -E 'd2da-shot|JS ERROR' "$LOG" | head -5
 		exit 1

@@ -86,6 +86,47 @@ setting (`autohide-dash=true`, `glass-material=true`, `trash-icon=true downloads
 
 To provoke a failure on purpose: `D2DA_SMOKE_SETTINGS='icon-size=0.6' tools/smoke-docker.sh visual`.
 
+## Nested shell isolation
+
+Every script that boots a headless nested shell (`visual-shell.sh`, `smoke-shell.sh`, `stacks-shell.sh`,
+`app-grid-pile-shell.sh`, and any ad-hoc test) sources `tools/nested-shell-env.sh` and starts the shell through
+`nested_shell_start`. Never run `gnome-shell --headless` by hand: `tests/nested_shell_env_test.py` fails when a script does.
+The helper exists because a nested shell once crashed and raised an Ubuntu crash dialog (apport) on the real desktop,
+with the real `monitors.xml` attached to the report. It guarantees:
+
+- **No core dump, so no apport.** The shell runs with `RLIMIT_CORE = 0`; apport sees the zero limit and writes no report.
+  Checked on this machine (`core_pattern` pipes to apport): 16 deliberate shell SIGSEGVs with `ulimit -c 0` left `/var/crash` unchanged.
+- **Private XDG dirs.** Config, cache, data, state and runtime dirs are temporary. mutter loads `$XDG_CONFIG_HOME/monitors.xml`,
+  so the real one is never read. `GNOME_SHELL_SLOWDOWN` is unset. `smoke-shell.sh` copies the installed extension (with its
+  compiled schemas) into the temporary data dir; `D2DA_SMOKE_REAL_DCONF=1` is the one mode that keeps the real config and data
+  dirs, and says so.
+- **The real desktop is out of reach.** `WAYLAND_DISPLAY`, `DISPLAY`, `XAUTHORITY` and `SSH_AUTH_SOCK` are unset and `HOME` is a
+  temporary dir (the app-grid script reads the real usage scores through `$NESTED_SHELL_REAL_HOME`). `nested_shell_session` puts
+  session-bus service files in front of the system ones: `org.gnome.Nautilus` is a recording fake (each `MoveURIs`, `CopyURIs`,
+  `TrashURIs` call is a line in `$NESTED_SHELL_NAUTILUS_LOG`, no file is touched) and `org.freedesktop.FileManager1` cannot start,
+  so file drops can neither open windows on the real screen nor move real files. `FIXTURE_ROOT` is the temporary tree;
+  `nested_shell_require_inside PATH...` exits 2 for a path outside it. Drop scenarios may only use fixtures created there.
+- **A seat with devices.** A headless shell has no input device, so its seat advertises `capabilities(0)`, and mutter 50.1
+  (`libmutter-18 50.1-0ubuntu2.4`) segfaults in `mtk_anonymous_file_open_fd` when a client (Qt does) calls `wl_seat.get_keyboard`.
+  `nested_shell_install_fixture` writes a small test-only extension (`seat-devices@hyperdock.test`) that creates a virtual
+  keyboard and pointer; `nested_shell_wait_ready` enables it before any client can connect. GTK clients do not trigger the crash.
+- **A named crash and one retry.** When the shell dies from SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE the script prints
+  `NESTED SHELL CRASHED ...` with the log tail and the journal lines, and `nested_shell_session` runs the whole script once more.
+
+```sh
+. "$(dirname "$0")/nested-shell-env.sh"
+[ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"   # re-runs under dbus-run-session
+nested_shell_isolate "$WORK"            # WORK=$(mktemp -d)
+nested_shell_install_fixture "$WORK/data"
+nested_shell_start "$LOG" GSETTINGS_BACKEND=memory D2DA_PROBE=1    # VAR=VALUE go to the shell only; sets SHELL_PID
+nested_shell_wait_ready || exit 2       # D-Bus API up, fixture enabled; names a crash
+# ... on a "shell died" path: nested_shell_check_crash
+```
+
+Measured on this machine (a client that binds `wl_seat` and calls `get_keyboard`, 10 runs each, core dumps off): the old setup
+crashed 10/10; isolated XDG dirs without the fixture crashed 3/3; the helper with the fixture crashed 0/10 (seat
+capabilities 0 before, 3 after).
+
 ## Git hooks
 
 ```sh
