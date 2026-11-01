@@ -245,6 +245,29 @@ echo "rc=$?"
             self.assertIn("did not become ACTIVE", failed.stdout)
         self.assertIn("rc=0", skipped.stdout)
 
+    def test_activation_environment_is_published_before_the_shell_starts_and_escapes_odd_paths(self):
+        order = self.tmp / "order.txt"
+        write_executable(self.bin / "gdbus", f'#!/bin/sh\necho "gdbus $*" >>"{order}"\n')
+        write_executable(
+            self.bin / "gnome-shell", f'#!/bin/sh\necho "gnome-shell" >>"{order}"\nexec sleep 30\n'
+        )
+        odd = "/home/alex/team's config\\back"
+        script = f"""nested_shell_isolate {self.tmp}/work real-user-config
+nested_shell_start {self.tmp}/shell.log
+sleep 1
+[ -n "$SHELL_PID" ] && ps -p "$SHELL_PID" >/dev/null && kill "$SHELL_PID"
+printf '%s' "$NESTED_SHELL_PUBLISHED" >{self.tmp}/published.txt
+"""
+        result = self.sh(script, NESTED_SHELL_REAL_CONFIG_HOME=odd)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = order.read_text().splitlines()
+        self.assertTrue(lines[0].startswith("gdbus call"), lines)  # published first
+        self.assertIn("gnome-shell", lines)
+        published = (self.tmp / "published.txt").read_text()
+        self.assertIn(r"'XDG_CONFIG_HOME': '/home/alex/team\'s config\\back'", published)
+        self.assertIn("'WAYLAND_DISPLAY': 'd2da-nested-", published)
+
     def test_the_fixture_extension_creates_a_virtual_keyboard_and_pointer(self):
         data = self.tmp / "data"
         self.sh(f"nested_shell_install_fixture {data}")
