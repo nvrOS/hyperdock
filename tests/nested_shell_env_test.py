@@ -51,7 +51,9 @@ FAKE_EXTENSIONS = """#!/bin/sh
 [ "$1" = info ] && [ -n "$FAKE_API_UP" ] && {
 	n=$(cat "$FAKE_ENABLED.polls" 2>/dev/null || echo 0)
 	echo $((n + 1)) >"$FAKE_ENABLED.polls"
-	[ "$n" -ge "${FAKE_ACTIVE_AFTER:-0}" ] && echo "  State: ${FAKE_STATE:-ACTIVE}" || echo "  State: ACTIVATING"
+	label="State"
+	[ "$LC_ALL" = C ] || label="Состояние"  # Russian desktop: only the C locale is parseable
+	[ "$n" -ge "${FAKE_ACTIVE_AFTER:-0}" ] && echo "  $label: ${FAKE_STATE:-ACTIVE}" || echo "  $label: ACTIVATING"
 	exit 0
 }
 exit 1
@@ -226,8 +228,8 @@ echo "rc=$?"
             **extra,
         )
 
-    def test_readiness_waits_until_the_seat_fixture_is_active(self):
-        delayed = self.readiness(FAKE_ACTIVE_AFTER="3")
+    def test_readiness_waits_until_the_seat_fixture_is_active_whatever_the_desktop_language(self):
+        delayed = self.readiness(FAKE_ACTIVE_AFTER="3", LANG="ru_RU.UTF-8", LC_ALL="ru_RU.UTF-8")
 
         self.assertIn("rc=0", delayed.stdout)
         self.assertGreaterEqual(int((self.tmp / "enabled.txt.polls").read_text()), 4)
