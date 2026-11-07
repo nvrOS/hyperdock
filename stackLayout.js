@@ -133,9 +133,10 @@ export function visibleSlice(rects, top, height, margin = 0) {
   const from = top - margin;
   const to = top + height + margin;
   // a rect is in when it ends below `from` and starts above `to`; rects are
-  // at most one row tall, so the first candidate starts a row above `from`
+  // at most one row tall, so the first candidate starts at most a row above
+  // `from`; the loop below drops the rows that only touch it
   const tallest = rects.length ? rects[0].h : 0;
-  let first = lowerBound(rects, from - tallest + 1);
+  let first = lowerBound(rects, from - tallest);
   while (first < rects.length && rects[first].y + rects[first].h <= from) first++;
   let last = first;
   while (last < rects.length && rects[last].y < to) last++;

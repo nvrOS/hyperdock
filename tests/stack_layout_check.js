@@ -96,7 +96,7 @@ check(visibleSlice([], 0, 100, 10).join() === '0,0', 'nothing to show');
 const first = visibleSlice(long.cells, -500, 300, 0);
 check(first[0] === 0, 'a window above the content starts at the first cell');
 let total = 0;
-for (let top = 0; top < long.height; top += R / 3) {
+for (let top = 0; top < long.height; top += R / 3 + 0.25) {
   const [s, e] = visibleSlice(long.cells, top, 4 * R, R);
   total += e - s;
   for (let i = Math.max(0, s - 7); i < Math.min(2000, e + 7); i++) {
@@ -108,7 +108,7 @@ for (let top = 0; top < long.height; top += R / 3) {
     }
   }
 }
-check(total > 0, 'slices agree with a brute-force scan at every offset');
+check(total > 0, 'slices agree with a brute-force scan at every offset, fractional ones too');
 
 // ---- scrolling a cell into view -----------------------------------------------
 const cell = { y: 500, h: R };
