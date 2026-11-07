@@ -46,6 +46,7 @@ import { WallpaperTone, markColors } from './contrast.js';
 import { HotkeysOverlay } from './hotkeysOverlay.js';
 import { AppSpread, WindowEvents } from './windowsView.js';
 import { FileDrops } from './fileDrops.js';
+import { StackClipboardHelper } from './stackClipboardHelper.js';
 import { isLaunchable, pickRecents, rememberRecent } from './recentApps.js';
 
 import {
@@ -411,6 +412,7 @@ export default class HyperdockExt extends Extension {
     this._updateStyle();
     this._updateBlurredBackground();
     this._updateFileDrops();
+    this._updateClipboardHelper();
 
     this._addEvents();
     this._updateHotkeysOverlay();
@@ -454,6 +456,7 @@ export default class HyperdockExt extends Extension {
     this._updateAutohide(true);
     this._unloadConfig();
     this._updateContrast(true);
+    this._updateClipboardHelper(true);
     this._updateFileDrops(true);
 
     this._showMainOverviewDash(true);
@@ -1355,6 +1358,26 @@ export default class HyperdockExt extends Extension {
         this._fileDrops?.disable();
         this._fileDrops = null;
       }
+    }
+  }
+
+  // Owns the clipboard helper process (apps/clipboard.js): the client that
+  // offers copied files in every format apps paste.
+  _updateClipboardHelper(disable) {
+    if (disable) {
+      this.clipboardHelper?.disable();
+      this.clipboardHelper = null;
+      return;
+    }
+    if (this.clipboardHelper) return;
+    // an optional extra: a failure here must not take the dock down
+    try {
+      this.clipboardHelper = new StackClipboardHelper(this);
+      this.clipboardHelper.enable();
+    } catch (err) {
+      console.error('d2da: clipboard helper', err);
+      this.clipboardHelper?.disable();
+      this.clipboardHelper = null;
     }
   }
 
