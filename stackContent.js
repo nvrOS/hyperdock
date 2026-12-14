@@ -127,15 +127,28 @@ export class StackContent {
     return [...this._realized.keys()].map((number) => this._items[number]);
   }
 
+  // fn(number, actor) for every cell that exists now
+  forEachCell(fn) {
+    this._realized.forEach((actor, number) => fn(number, actor));
+  }
+
+  // The items of all batches in reading order (a cell's `number` indexes it)
+  get items() {
+    return this._items;
+  }
+
   // The actor of cell `number` if it is on screen now, else null.
   cellActor(number) {
     return this._realized.get(number) ?? null;
   }
 
-  // Scrolls cell `number` (reading order across all batches) into view.
+  // Scrolls cell `number` (reading order across all batches) into view; the
+  // first row of a batch brings its header along.
   ensureVisible(number) {
-    const rect = this.layout.cells[number];
-    if (!rect) return;
+    const cell = this.layout.cells[number];
+    if (!cell) return;
+    const header = this.layout.headers.find((hd) => hd.y + hd.h === cell.y);
+    const rect = header ? { ...cell, y: header.y, h: cell.h + header.h } : cell;
     const s = this._scale;
     const { top, height } = this._window();
     this._adjustment.value = scrollToReveal(rect, top, height) * s;
