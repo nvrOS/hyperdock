@@ -1,7 +1,7 @@
 // gjs -m tests/stack_hotkeys_check.js - the layout-independent hotkey map of a
 // stack dropdown (no GNOME Shell). Exits 1 on failure.
 import { createChecker } from './harness.js';
-import { commandFor, latinKey } from '../stackHotkeys.js';
+import { commandFor, latinKey, layoutLacksLatin } from '../stackHotkeys.js';
 
 const { check, finish } = createChecker();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -46,6 +46,29 @@ check(latinKey(68, 'F2') === 'f2', 'F2 stays F2');
 check(latinKey(65, 'space') === 'space', 'space stays space');
 check(latinKey(34, 'Cyrillic_ha') === 'cyrillic_ha', 'a keycode outside the letter rows is not remapped');
 check(latinKey(undefined, 'Escape') === 'escape', 'an undefined keycode falls back to the key');
+// Only a letter of a non-Latin script falls back to the keycode (ticket 78)
+check(latinKey(52, 'semicolon') === 'semicolon', 'Dvorak: keycode 52 is the semicolon, not z');
+check(latinKey(55, 'period') === 'period', 'Bepo: keycode 55 is the period, not v');
+check(latinKey(55, '.') === '.', 'a literal period on keycode 55 stays a period');
+check(latinKey(24, 'eacute') === 'eacute', 'a Latin letter with an accent (Bepo, AZERTY) is not remapped to the QWERTY letter');
+check(latinKey(54, 'Greek_psi') === 'c' && latinKey(54, 'hebrew_bet') === 'c' && latinKey(54, 'Arabic_alef') === 'c', 'Greek, Hebrew and Arabic letters use the keycode');
+check(latinKey(54, 'Ukrainian_i') === 'c' && latinKey(54, 'U0441') === 'c', 'Ukrainian names and Unicode keysyms of Cyrillic letters use the keycode');
+check(latinKey(54, 'U00E9') === 'u00e9', 'a Unicode keysym of a Latin letter is not remapped');
+// Indic layouts put vowel signs (marks, not letters) on letter keys; GDK spells Unicode keysyms 'U+0941'
+check(latinKey(52, 'U0946') === 'z' && latinKey(38, 'U094B') === 'a' && latinKey(53, 'U0902') === 'x' && latinKey(27, 'U0940') === 'r', 'Hindi vowel signs and anusvara use the keycode');
+check(latinKey(54, 'U+0441') === 'c' && latinKey(54, 'U+0915') === 'c', 'the U+XXXX spelling of Unicode keysyms works');
+check(latinKey(52, 'U0021') === 'u0021' && latinKey(55, 'U002E') === 'u002e', 'ASCII punctuation spelled as a Unicode keysym is not remapped');
+check(latinKey(52, 'U110000') === 'u110000', 'a code point beyond Unicode does not throw');
+check(latinKey(40, 'Farsi_yeh') === 'd' && latinKey(38, 'Sinh_ka') === 'a' && latinKey(38, 'Katakana') === 'a', 'Farsi, Sinhala and Katakana names use the keycode');
+check(latinKey(24, 'Armenian_full_stop') === 'armenian_full_stop' && latinKey(24, 'Armenian_but') === 'armenian_but' && latinKey(24, 'kana_comma') === 'kana_comma' && latinKey(24, 'Arabic_comma') === 'arabic_comma' && latinKey(24, 'Arabic_question_mark') === 'arabic_question_mark', 'punctuation keysyms of non-Latin scripts are not letters');
+check(latinKey(54, 'Greek_ALPHAaccent') === 'c' && latinKey(54, 'Armenian_ayb') === 'c', 'accented Greek and Armenian letters still use the keycode');
+check(latinKey(24, 'Armenian_separation_mark') === 'armenian_separation_mark' && latinKey(24, 'Armenian_verjaket') === 'armenian_verjaket' && latinKey(24, 'Armenian_amanak') === 'armenian_amanak', 'both X names of the Armenian punctuation keysyms are not letters');
+check(latinKey(54, 'Greek_iotaaccentdieresis') === 'c' && latinKey(54, 'Greek_upsilonaccentdieresis') === 'c', 'Greek letters with accent and dieresis are letters');
+// a layout without Latin letters: its Shift level is ASCII punctuation on letter keys (Thai Shift+Z is parenleft)
+check(latinKey(52, 'parenleft', true) === 'z' && latinKey(52, 'parenleft', false) === 'parenleft', 'the keycode fallback covers every key of a Latin-free layout, and only then');
+check(layoutLacksLatin('ru') && layoutLacksLatin('th') && layoutLacksLatin('ara') && layoutLacksLatin('in+bolnagri') && layoutLacksLatin('gr'), 'Russian, Thai, Arabic, Indian and Greek layouts have no Latin letters');
+check(layoutLacksLatin('ara+qwerty') && layoutLacksLatin('lk+us'), 'Arabic QWERTY and Sinhala on a US board still type no Latin letters');
+check(!layoutLacksLatin('us') && !layoutLacksLatin('us+dvorak') && !layoutLacksLatin('fr+bepo') && !layoutLacksLatin('rs+latin') && !layoutLacksLatin('in+eng') && !layoutLacksLatin('by+latin') && !layoutLacksLatin('libpinyin') && !layoutLacksLatin('az') && !layoutLacksLatin('tm') && !layoutLacksLatin('kr') && !layoutLacksLatin('dz') && !layoutLacksLatin('ma+french') && !layoutLacksLatin('in+iipa') && !layoutLacksLatin('rs+latinalternatequotes') && !layoutLacksLatin(undefined) && !layoutLacksLatin(''), 'Latin layouts, Latin variants and input methods are not Latin-free');
 check(latinKey(54, undefined) === 'c', 'an undefined key with a letter keycode is that letter');
 check(latinKey(10, undefined) === '', 'an undefined key on a non-letter keycode is the empty string');
 check(latinKey(37, 'Control_L') === 'control_l', 'a modifier keysym is only lower-cased');
@@ -72,6 +95,15 @@ check(!same(commandFor(RU('j', 54), BROWSE), { command: 'copy' }), 'Dvorak: a "j
 check(latinKey(31, 'c') === 'c' && latinKey(54, 'j') === 'j' && latinKey(54, 'J') === 'j', 'a layout that produces an ASCII letter keeps its own letter');
 check(same(commandFor(RU('Cyrillic_es', 54), ctxOf({ stack: READ_ONLY })), { command: 'copy' }), 'Ctrl+C in Russian also works on a read-only folder');
 check(same(commandFor(RU('Cyrillic_che', 53), ctxOf({ stack: READ_ONLY })), { command: 'nop' }), 'Ctrl+X in Russian on a read-only folder is consumed, not typed');
+
+// ---- punctuation on Latin layouts is not a command (ticket 78) -------------------
+check(commandFor(RU('semicolon', 52), BROWSE) === null, 'Dvorak: Ctrl+semicolon (keycode 52) is not undo');
+check(commandFor(RU('period', 55), BROWSE) === null, 'Bepo: Ctrl+period (keycode 55) is not paste');
+check(same(commandFor(RU('Cyrillic_es', 54), BROWSE), { command: 'copy' }), 'the Russian Ctrl+C still copies');
+
+// ---- Ctrl+Shift+Z on a Latin-free layout (Thai: Shift+Z reads parenleft) ------------
+check(same(commandFor({ ...RU('parenleft', 52, { shift: true }), latinFree: true }, BROWSE), { command: 'redo' }), 'Thai Ctrl+Shift+Z is redo when the layout is known to be Latin-free');
+check(commandFor(RU('parenleft', 52, { shift: true }), BROWSE) === null, 'the same press on an unknown layout is not a command');
 
 // ---- the table: each row allowed here, refused there ---------------------------------
 const NAV_FREE = { stack: RECENTS, hasSelection: false, clipboardHasFiles: false };
