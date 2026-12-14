@@ -38,6 +38,10 @@ import { AppGridPile } from './appGridPile.js';
 import { Integrations } from './integrations.js';
 import { WindowTracker } from './windowTracker.js';
 import { WindowFeedback } from './windowFeedback.js';
+import { StackFileOps } from './stackFileOps.js';
+import { StackToast } from './stackToast.js';
+import { StackClipboardGlue } from './stackClipboardGlue.js';
+import { StackDialogs } from './stackDialogs.js';
 import { runTests } from './diagnostics.js';
 import { probe, applySmokeSettings, smokeShots } from './probe.js';
 import * as Compat from './compat.js';
@@ -379,6 +383,17 @@ export default class HyperdockExt extends Extension {
     this.integrations.extension = this;
     this.integrations.enable();
 
+    // stack file operations: other code calls extension.stackFileOps?.record(entry)
+    // and extension.stackToast?.show(text)
+    this.stackToast = new StackToast(this);
+    this.stackClipboard = new StackClipboardGlue();
+    this.stackDialogs = new StackDialogs();
+    this.stackFileOps = new StackFileOps({
+      toast: this.stackToast,
+      clipboard: this.stackClipboard,
+      dialogs: this.stackDialogs,
+    });
+
     // service
     this.services = new Services();
     this.services.extension = this;
@@ -480,6 +495,14 @@ export default class HyperdockExt extends Extension {
     this.services.disable();
     this.services = null;
     this._lastServicesUpdate = 0;
+
+    this.stackFileOps = null;
+    this.stackDialogs?.destroy();
+    this.stackDialogs = null;
+    this.stackClipboard?.destroy();
+    this.stackClipboard = null;
+    this.stackToast?.destroy();
+    this.stackToast = null;
 
     this._hiTimer?.cancel(this._debounceStyleSeq);
     this._loTimer?.cancel(this._iconSpacingDebounceSeq);
