@@ -40,6 +40,7 @@ Root cause, reproduced in a nested shell with a virtual pointer (`tools/stacks-s
 
 - Pure rules: `tests/stack_*_check.js` (run by `make test`).
 - Real input: `tools/stacks-shell.sh` boots a nested headless shell on a scratch data dir, clicks the stack items and the entries of their dropdowns with a virtual pointer (a stub `xdg-open` and stub app launchers prove the click arrived), checks the batch headers, the group's order and the single separator, and saves screenshots to `stacks-out/shots`.
+- Drag out and clipboard: `D2DA_STACKS_SCENARIO=stackint-dragout tools/stacks-shell.sh` drags the first file of the Grid and List dropdowns (a virtual pointer holds button 1; the extension presses a spare button from its own virtual device, see [STACK_INTERACTIONS.md](STACK_INTERACTIONS.md) section 5) onto a test Wayland client (`apps/drag-sink.js`), the Screenshots stack and the Trash item, cancels with Escape, releases over empty desktop, and drags three files with the count badge (the helper saves the icon it composed, `D2DA_DRAGOUT_ICON_DUMP`). `D2DA_STACKS_SCENARIO=stackint-clipboard` has the clipboard helper copy and cut files while a second client (`apps/clipboard-reader.js`) reads the clipboard. The Trash step needs a HOME on the same file system as the fixtures (GIO refuses to trash from tmpfs into another device's trash); the guarded nested launcher provides one.
 
 ## What comes next
 

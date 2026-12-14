@@ -87,6 +87,7 @@ for i in range(12):
 EOF
 
 XDG_DATA_HOME=$DATA PATH="$WORK/bin:$PATH" \
+	D2DA_DRAGOUT_ICON_DUMP=$WORK/drag-icon.png \
 	D2DA_STACKS_OPENED=$OPENED D2DA_STACKS_VIEWS=${D2DA_STACKS_VIEWS:-} \
 	D2DA_STACKS_FAVORITES=d2da-visual-terminal.desktop,d2da-visual-files.desktop \
 	D2DA_STACKS_RECENTS=d2da-stack-recent-calc.desktop,d2da-stack-recent-editor.desktop,d2da-stack-recent-settings.desktop \

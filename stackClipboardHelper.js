@@ -12,9 +12,10 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import St from 'gi://St';
 import { HelperProcess } from './helperProcess.js';
 import { encodeSet, parseEvent } from './clipboardProtocol.js';
-import { COPIED_FILES_MIME } from './stackClipboard.js';
+import { COPIED_FILES_MIME, buildCopiedFiles } from './stackClipboard.js';
 
 const HELPER = 'apps/clipboard.js';
 // focus has to reach the helper's window first: ~100 ms warm, slower on a busy machine
@@ -27,7 +28,9 @@ export class StackClipboardHelper {
   constructor(extension) {
     this._ready = false;
     this._prepared = false;
-    this._waiting = [];
+    this._waiter = null; // the copy waiting to be confirmed
+    this._seq = 0; // ids the requests: the helper's events repeat it
+    this._last = null; // { uris, cut } of the last copy the helper made
     this._helperOwns = false; // the helper said it set the clipboard
     this._compositorOwner = false; // and some owner appeared on the compositor
     this._keyboard = null;
@@ -38,6 +41,7 @@ export class StackClipboardHelper {
       onExit: () => {
         this._ready = false;
         this._finishWaiting(false);
+        this._keepClipboard();
       },
     });
   }
@@ -52,6 +56,9 @@ export class StackClipboardHelper {
       'owner-changed',
       (_selection, type, owner) => {
         if (type !== Meta.SelectionType.SELECTION_CLIPBOARD || !owner) return;
+        // no copy waiting: another app took the clipboard from the helper, so
+        // its files are no longer ours to put back
+        if (!this._waiter) this._last = null;
         this._compositorOwner = true;
         this._settle();
       },
@@ -70,11 +77,33 @@ export class StackClipboardHelper {
   disable() {
     global.display.get_selection().disconnectObject(this);
     global.display.disconnectObject(this);
+    this._keepClipboard();
     this._helper.stop();
     this._prepared = false;
     this._ready = false;
     this._finishWaiting(false);
     this._keyboard = null;
+  }
+
+  // The helper owns the clipboard: when it goes (the extension is disabled on
+  // every screen lock, or the helper crashed) the files would go with it and
+  // mutter would restore the paths as text only. Give the Shell's own
+  // single-format copy back, which Files still pastes and which outlives us.
+  _keepClipboard() {
+    const last = this._last;
+    this._last = null;
+    if (!last) return;
+    const offered = global.display
+      .get_selection()
+      .get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD);
+    if (!offered.includes(COPIED_FILES_MIME)) return;
+    const payload = buildCopiedFiles(last.uris, last.cut);
+    if (payload === null) return;
+    St.Clipboard.get_default().set_content(
+      St.ClipboardType.CLIPBOARD,
+      COPIED_FILES_MIME,
+      new GLib.Bytes(new TextEncoder().encode(payload))
+    );
   }
 
   // Resolves true once the helper owns the clipboard *and the compositor has
@@ -83,20 +112,26 @@ export class StackClipboardHelper {
   // False when the helper is not up, refused, or the copy did not complete in
   // time: the caller keeps its own single-format copy then.
   set(uris, cut) {
-    const line = encodeSet(uris, cut);
+    const id = this._seq + 1;
+    const line = encodeSet(uris, cut, id);
     if (!this._ready || line === null) {
       this.prepare();
       return Promise.resolve(false);
     }
+    this._seq = id;
     // a copy still waiting is superseded: it must not finish after this one
     this._finishWaiting(false);
+    this._helper.send('cancel');
     this._helperOwns = false;
     this._compositorOwner = false;
     return new Promise((resolve) => {
       const waiter = {
+        id,
+        uris,
+        cut,
         resolve,
         timer: GLib.timeout_add(GLib.PRIORITY_DEFAULT, OWNED_TIMEOUT_MS, () => {
-          this._waiting = this._waiting.filter((w) => w !== waiter);
+          if (this._waiter === waiter) this._waiter = null;
           // the helper would copy later, when its window gets focus, over
           // whatever the user copied since
           this._helper.send('cancel');
@@ -104,7 +139,7 @@ export class StackClipboardHelper {
           return GLib.SOURCE_REMOVE;
         }),
       };
-      this._waiting.push(waiter);
+      this._waiter = waiter;
       this._helper.send(line);
     });
   }
@@ -116,9 +151,13 @@ export class StackClipboardHelper {
     if (!this._helper.ownsWindow(window)) return;
     window.hide_from_window_list();
     window.stick();
+    // GTK destroys the toplevel when the helper hides it: every copy brings a
+    // new window, so a handler left on a dead one would keep it alive
     window.connectObject(
       'shown',
       () => window.focus(global.get_current_time()),
+      'unmanaged',
+      () => window.disconnectObject(this),
       this
     );
   }
@@ -140,32 +179,34 @@ export class StackClipboardHelper {
   // manager restoring text, also fires owner-changed. The compositor must
   // offer the helper's formats.
   _settle() {
-    if (!this._helperOwns || !this._compositorOwner) return;
+    if (!this._waiter || !this._helperOwns || !this._compositorOwner) return;
     const offered = global.display
       .get_selection()
       .get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD);
     if (offered.includes(COPIED_FILES_MIME) && offered.includes(URI_LIST_MIME)) {
+      this._last = { uris: this._waiter.uris, cut: this._waiter.cut };
       this._finishWaiting(true);
     }
   }
 
   _finishWaiting(owned) {
-    const waiters = this._waiting;
-    this._waiting = [];
-    waiters.forEach((w) => {
-      GLib.source_remove(w.timer);
-      w.resolve(owned);
-    });
+    const waiter = this._waiter;
+    this._waiter = null;
+    if (!waiter) return;
+    GLib.source_remove(waiter.timer);
+    waiter.resolve(owned);
   }
 
   _onEvent(event) {
+    // an answer to an earlier copy says nothing about the current one
+    if (event.id !== undefined && event.id !== this._waiter?.id) return;
     switch (event.type) {
       case 'ready':
         this._ready = true;
         break;
       case 'focused':
         // a key only while a copy waits for it: a late focus must not press
-        if (this._waiting.length > 0) this._pressKey();
+        this._pressKey();
         break;
       case 'owned':
         this._helperOwns = true;

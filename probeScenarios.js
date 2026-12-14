@@ -17,6 +17,7 @@ import { layoutScenario, widthScenario } from './layoutScenarios.js';
 import { stacksScenario } from './stackScenarios.js';
 import { appGridPileScenario } from './appGridPileScenarios.js';
 import { clipboardScenario } from './stackClipboardScenarios.js';
+import { dragOutScenario } from './stackDragOutScenarios.js';
 
 let started = false;
 let stopped = false;
@@ -136,6 +137,7 @@ const SCENARIOS = {
   width: (ext) => widthScenario(ext, helpers),
   stacks: (ext) => stacksScenario(ext, helpers),
   appgrid: (ext) => appGridPileScenario(ext, helpers),
+  'stackint-dragout': (ext) => dragOutScenario(ext, helpers),
   'stackint-clipboard': (ext) => clipboardScenario(ext, helpers),
 };
 

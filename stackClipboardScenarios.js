@@ -7,7 +7,7 @@
 // clipboard the way Files, a browser or a chat app would. Cases: the helper
 // alone, after the Shell's own single-format copy (the order the stack code
 // uses), and taking the clipboard over from another app. Also proven: the
-// helper never maps a window, so there is nothing to see.
+// helper shows only a one-pixel transparent window, and only for the copy.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';

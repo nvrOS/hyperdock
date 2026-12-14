@@ -25,25 +25,27 @@ check(clipboardTexts(['file:///home/u/x%0Arm%20-rf%20~%0A'], false).plain === 'f
 check(clipboardTexts([], false) === null, 'Nothing to offer for no items');
 
 // ---- protocol, Shell to helper
-check(encodeSet(['file:///a', 'file:///b'], false) === 'copy file:///a file:///b', 'copy line');
-check(encodeSet(['file:///a'], true) === 'cut file:///a', 'cut line');
-check(encodeSet([], false) === null, 'no URIs, no line');
-check(encodeSet(['a b'], false) === null, 'a URI with a space cannot be sent, no line');
-check(same(parseCommand('copy file:///a file:///b'), { cmd: 'set', cut: false, uris: ['file:///a', 'file:///b'] }), 'copy parses');
-check(same(parseCommand('cut file:///a'), { cmd: 'set', cut: true, uris: ['file:///a'] }), 'cut parses');
+check(encodeSet(['file:///a', 'file:///b'], false, 7) === 'copy 7 file:///a file:///b', 'copy line carries the request id');
+check(encodeSet(['file:///a'], true, 0) === 'cut 0 file:///a', 'cut line');
+check(encodeSet([], false, 1) === null, 'no URIs, no line');
+check(encodeSet(['file:///a'], false) === null && encodeSet(['file:///a'], false, -1) === null, 'no id, no line');
+check(encodeSet(Array.from({ length: 2000 }, (_, i) => `file:///home/u/file-${i}.txt`), false, 1) === null, 'a line past the pipe-safe size is not sent');
+check(encodeSet(['a b'], false, 1) === null, 'a URI with a space cannot be sent, no line');
+check(same(parseCommand('copy 7 file:///a file:///b'), { cmd: 'set', cut: false, id: 7, uris: ['file:///a', 'file:///b'] }), 'copy parses');
+check(same(parseCommand('cut 0 file:///a'), { cmd: 'set', cut: true, id: 0, uris: ['file:///a'] }), 'cut parses');
 check(same(parseCommand('cancel'), { cmd: 'cancel' }), 'cancel parses');
-for (const bad of ['', 'copy', 'copy nope', 'cut', 'cancel now', 'clear', 'paste file:///a', 'COPY file:///a']) {
+for (const bad of ['', 'copy', 'copy 1', 'copy nope', 'copy file:///a', 'copy x file:///a', 'cut', 'cancel now', 'clear', 'paste 1 file:///a', 'COPY 1 file:///a']) {
   check(parseCommand(bad) === null, `Malformed command ignored: ${JSON.stringify(bad)}`);
 }
 
 // ---- protocol, helper to Shell
 check(same(parseEvent('{"ready":true}'), { type: 'ready' }), 'ready');
-check(same(parseEvent('{"focused":true}'), { type: 'focused' }), 'focused');
-check(same(parseEvent('{"owned":true}'), { type: 'owned' }), 'owned');
+check(same(parseEvent('{"focused":3}'), { type: 'focused', id: 3 }), 'focused carries the id');
+check(same(parseEvent('{"owned":0}'), { type: 'owned', id: 0 }), 'owned carries the id');
 check(same(parseEvent('{"failed":"no display"}'), { type: 'failed', message: 'no display' }), 'failed with a message');
-for (const bad of ['', 'x', '[]', '{}', '{"owned":false}', '{"failed":1}', 'null']) {
+for (const bad of ['', 'x', '[]', '{}', '{"owned":true}', '{"focused":-1}', '{"owned":false}', '{"failed":1}', 'null']) {
   check(parseEvent(bad) === null, `Malformed event ignored: ${JSON.stringify(bad)}`);
 }
-check(same(parseEvent(encodeEvent({ owned: true })), { type: 'owned' }), 'encodeEvent round-trips');
+check(same(parseEvent(encodeEvent({ owned: 4 })), { type: 'owned', id: 4 }), 'encodeEvent round-trips');
 
 finish();

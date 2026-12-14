@@ -8,9 +8,9 @@
 // or cut), text/uri-list and text/plain at once.
 //
 // Protocol (clipboardProtocol.js), one line per message:
-//   stdin   "copy <uri>..." / "cut <uri>..."   own the clipboard
+//   stdin   "copy <id> <uri>..." / "cut <id> <uri>..."   own the clipboard
 //           "cancel"                           drop a copy not made yet
-//   stdout  {"ready":true}  {"focused":true}  {"owned":true}  {"failed":"why"}
+//   stdout  {"ready":true}  {"focused":id}  {"owned":id}  {"failed":"why"}
 // EOF on stdin ends the process; the clipboard content goes with it, as it
 // does when the owner of a Wayland selection exits.
 
@@ -49,7 +49,7 @@ function send(event) {
 
 const clipboard = Gdk.Display.get_default().get_clipboard();
 let win = null;
-let pending = null; // { uris, cut } waiting for the window to be focused
+let pending = null; // { id, uris, cut } waiting for the window to be focused
 let keyWaitId = 0;
 let watched = null; // the surface that has the focus handler
 // how long the focused window waits for the Shell's key before copying anyway
@@ -66,7 +66,7 @@ function stringProvider(text) {
   return Gdk.ContentProvider.new_for_value(value);
 }
 
-function own({ uris, cut }) {
+function own({ id, uris, cut }) {
   const texts = clipboardTexts(uris, cut);
   const provider = Gdk.ContentProvider.new_union([
     Gdk.ContentProvider.new_for_bytes(COPIED_FILES_MIME, bytes(texts.copiedFiles)),
@@ -77,7 +77,7 @@ function own({ uris, cut }) {
     send({ failed: 'Gdk.Clipboard.set_content refused the content' });
     return;
   }
-  send({ owned: true });
+  send({ owned: id });
 }
 
 // What mutter requires of a selection owner, and what this window is for:
@@ -124,7 +124,7 @@ function ensureWindow() {
     watched = surface;
     surface.connect('notify::state', (surface) => {
       if (!(surface.get_state() & Gdk.ToplevelState.FOCUSED) || !pending) return;
-      send({ focused: true });
+      send({ focused: pending.id });
       if (keyWaitId) GLib.source_remove(keyWaitId);
       keyWaitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, KEY_WAIT_MS, () => {
         keyWaitId = 0;
@@ -173,7 +173,7 @@ function readCommand() {
     }
     const command = parseCommand(line);
     if (command?.cmd === 'set') {
-      pending = { uris: command.uris, cut: command.cut };
+      pending = { id: command.id, uris: command.uris, cut: command.cut };
       ensureWindow().present();
     } else if (command?.cmd === 'cancel') {
       cancel();

@@ -21,6 +21,14 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { dragActions } from './dragOutPayload.js';
+
+// the `applications` directories whose .desktop files a drop must never move
+const appDirs = () =>
+  GLib.get_system_data_dirs()
+    .concat(GLib.get_user_data_dir())
+    .map((dir) => GLib.build_filenamev([dir, 'applications']));
+
 const HELPER = 'apps/file-drops.js';
 // the dock reacts this far around its strut (dock.js _isWithinDash)
 const HOVER_MARGIN = 20;
@@ -568,9 +576,12 @@ export class FileDrops {
   }
 
   async _perform(target, uris) {
+    // an app entry or a link is never moved or trashed by a drop (the drag
+    // out of a dropdown offers copy only; this holds whatever the source says)
+    const copyOnly = dragActions(uris, appDirs()) === 'copy';
     switch (target.kind) {
       case 'trash':
-        await this._trash(uris);
+        if (!copyOnly) await this._trash(uris);
         break;
       case 'app':
         // async: a D-Bus activated app must not block the compositor
@@ -589,7 +600,7 @@ export class FileDrops {
         target.dock._maybeBounce?.(target.item);
         break;
       case 'folder':
-        await this._transfer(uris, target.dir);
+        await this._transfer(uris, target.dir, copyOnly);
         break;
     }
   }
@@ -627,7 +638,7 @@ export class FileDrops {
 
   // Finder semantics: move on the same filesystem, copy across them; Ctrl
   // or Alt (Option) forces a copy, Shift a move, as in Files.
-  async _transfer(uris, dir) {
+  async _transfer(uris, dir, copyOnly) {
     const [, , mods] = global.get_pointer();
     const SHIFT = Clutter.ModifierType.SHIFT_MASK;
     const CONTROL = Clutter.ModifierType.CONTROL_MASK;
@@ -640,7 +651,7 @@ export class FileDrops {
       // already in this folder: nothing to do
       if (file.get_parent()?.equal(dir)) continue;
       let doMove;
-      if (mods & (CONTROL | ALT)) doMove = false;
+      if (copyOnly || mods & (CONTROL | ALT)) doMove = false;
       else if (mods & SHIFT) doMove = true;
       else doMove = destFs !== null && (await filesystemId(file)) === destFs;
       (doMove ? move : copy).push(uri);

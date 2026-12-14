@@ -79,7 +79,7 @@ function openedLog(path) {
 
 // the first thing to click in the open dropdown: a file's icon in the fan
 // (never "More...", which opens Files), a cell or row in the panel
-function firstTarget(dock, view) {
+export function firstTarget(dock, view) {
   if (view === 'fan') {
     const box = dock._list?._box;
     const entry = box?.get_children().find((c) => c._icon?.first_child && c._label?.text !== 'More...');

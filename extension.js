@@ -47,6 +47,7 @@ import { HotkeysOverlay } from './hotkeysOverlay.js';
 import { AppSpread, WindowEvents } from './windowsView.js';
 import { FileDrops } from './fileDrops.js';
 import { StackClipboardHelper } from './stackClipboardHelper.js';
+import { StackDragOut } from './stackDragOut.js';
 import { isLaunchable, pickRecents, rememberRecent } from './recentApps.js';
 
 import {
@@ -412,6 +413,7 @@ export default class HyperdockExt extends Extension {
     this._updateStyle();
     this._updateBlurredBackground();
     this._updateFileDrops();
+    this._updateDragOut();
     this._updateClipboardHelper();
 
     this._addEvents();
@@ -457,6 +459,7 @@ export default class HyperdockExt extends Extension {
     this._unloadConfig();
     this._updateContrast(true);
     this._updateClipboardHelper(true);
+    this._updateDragOut(true);
     this._updateFileDrops(true);
 
     this._showMainOverviewDash(true);
@@ -1358,6 +1361,26 @@ export default class HyperdockExt extends Extension {
         this._fileDrops?.disable();
         this._fileDrops = null;
       }
+    }
+  }
+
+  // Owns the drag-out helper process (apps/drag-out.js): the client that
+  // starts a drag when a file is dragged out of a stack dropdown.
+  _updateDragOut(disable) {
+    if (disable) {
+      this.dragOut?.disable();
+      this.dragOut = null;
+      return;
+    }
+    if (this.dragOut) return;
+    // an optional extra: a failure here must not take the dock down
+    try {
+      this.dragOut = new StackDragOut(this);
+      this.dragOut.enable();
+    } catch (err) {
+      console.error('d2da: drag out', err);
+      this.dragOut?.disable();
+      this.dragOut = null;
     }
   }
 
