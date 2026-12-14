@@ -136,18 +136,27 @@ const KIND_SETS = {
   'single icon + separator': ['app', 'sep', 'trash'],
 };
 
+function* product(...lists) {
+  if (lists.length === 0) {
+    yield [];
+    return;
+  }
+  const [head, ...rest] = lists;
+  for (const v of head) {
+    for (const tail of product(...rest)) yield [v, ...tail];
+  }
+}
+
 function* scenarios() {
   for (const [setName, kinds] of Object.entries(KIND_SETS)) {
-    for (const vertical of [false, true]) {
-      for (const sf of [1, 2]) {
-        for (const spacing of [0, 0.5, 1]) {
-          for (const thickness of [1, 2, 6, 14]) {
-            for (const magnify of [0, 0.3, 1.0]) {
-              yield { setName, kinds, vertical, sf, spacing, thickness, magnify, spread: 0.75 };
-            }
-          }
-        }
-      }
+    for (const [vertical, sf, spacing, thickness, magnify] of product(
+      [false, true],
+      [1, 2],
+      [0, 0.5, 1],
+      [1, 2, 6, 14],
+      [0, 0.3, 1.0]
+    )) {
+      yield { setName, kinds, vertical, sf, spacing, thickness, magnify, spread: 0.75 };
     }
   }
 }
@@ -292,6 +301,29 @@ function sweep(dock) {
 // ---------------------------------------------------------------------
 // 3. icon-only docks: identical to the pre-separator animator math
 // ---------------------------------------------------------------------
+// the old animator's packing: running centres of widths `w` with `pad` between
+function packCenters(w, pad) {
+  const centers = [];
+  let c = 0;
+  for (let i = 0; i < w.length; i++) {
+    const h = w[i] / 2;
+    c = i === 0 ? h : c + w[i - 1] / 2 + h + pad;
+    centers.push(c);
+  }
+  return centers;
+}
+
+function legacyPeak(staticCenters, n, G, xm, within, reach) {
+  if (!within) return null;
+  let peak = null;
+  let minD = Infinity;
+  for (let i = 0; i < n; i++) {
+    const d = Math.abs(staticCenters[i + G] - xm);
+    if (d < minD) { minD = d; peak = i; }
+  }
+  return minD > reach ? null : peak;
+}
+
 function legacyDeltas({ restStarts, restSize, sf, spacing, magnify, pointer }) {
   const n = restStarts.length;
   const iconSize = ICON_BASE;
@@ -315,56 +347,25 @@ function legacyDeltas({ restStarts, restSize, sf, spacing, magnify, pointer }) {
   const firstRealStaticLeft = staticCenters[NUM_IMAGINARY] - ICON_SIZE / 2;
   const totalCalcStaticL = TOTAL * activeContainerWidth;
   const xm = Math.max(0, Math.min(totalCalcStaticL, pointer - unwarpedActiveStartX + firstRealStaticLeft));
-  const iconScales = [];
-  const iconWidths = [];
-  for (let i = 0; i < TOTAL; i++) {
-    if (!within) { iconScales.push(1); iconWidths.push(ICON_SIZE); }
-    else {
-      const sc = getScale(staticCenters[i], xm, threshold, scaleAtMax, 0);
-      iconScales.push(sc);
-      iconWidths.push(ICON_SIZE * sc);
-    }
-  }
-  let peak = null;
-  let minD = Infinity;
-  if (within) {
-    for (let i = 0; i < n; i++) {
-      const d = Math.abs(staticCenters[i + NUM_IMAGINARY] - xm);
-      if (d < minD) { minD = d; peak = i; }
-    }
-    if (minD > Math.max(threshold, activeContainerWidth)) peak = null;
-  }
-  let cur = 0;
-  for (let i = 0; i < TOTAL; i++) {
-    const h = iconWidths[i] / 2;
-    cur = i === 0 ? h : cur + iconWidths[i - 1] / 2 + h + basePadding;
-  }
-  const activeL = cur + iconWidths[TOTAL - 1] / 2;
+  const iconWidths = staticCenters.map((c) =>
+    within ? ICON_SIZE * getScale(c, xm, threshold, scaleAtMax, 0) : ICON_SIZE
+  );
+  const peak = legacyPeak(staticCenters, n, NUM_IMAGINARY, xm, within, Math.max(threshold, activeContainerWidth));
+
+  const activeCenters = packCenters(iconWidths, basePadding);
+  const activeL = activeCenters[TOTAL - 1] + iconWidths[TOTAL - 1] / 2;
   const centerMouse = totalCalcStaticL / 2;
   const hf = peak !== null ? 1 : 0;
-  const centerWidths = [];
-  for (let i = 0; i < TOTAL; i++) {
-    const t = getScale(staticCenters[i], centerMouse, threshold, scaleAtMax, 0);
-    centerWidths.push(ICON_SIZE * (1 + (t - 1) * hf));
-  }
-  let cc = 0;
-  for (let i = 0; i < TOTAL; i++) {
-    const h = centerWidths[i] / 2;
-    cc = i === 0 ? h : cc + centerWidths[i - 1] / 2 + h + basePadding;
-  }
-  const centerPackedL = cc + centerWidths[TOTAL - 1] / 2;
+  const centerWidths = staticCenters.map(
+    (c) => ICON_SIZE * (1 + (getScale(c, centerMouse, threshold, scaleAtMax, 0) - 1) * hf)
+  );
+  const centerCenters = packCenters(centerWidths, basePadding);
+  const centerPackedL = centerCenters[TOTAL - 1] + centerWidths[TOTAL - 1] / 2;
   const variance = centerPackedL - activeL;
   const adj = iconWidths.map((w) => w + variance / TOTAL);
-  let realLeftEdgeUnshifted = 0;
+  let realLeftEdgeUnshifted = NUM_IMAGINARY * basePadding;
   for (let i = 0; i < NUM_IMAGINARY; i++) realLeftEdgeUnshifted += adj[i];
-  realLeftEdgeUnshifted += NUM_IMAGINARY * basePadding;
-  const adjCenters = [];
-  let ac = 0;
-  for (let i = 0; i < TOTAL; i++) {
-    const h = adj[i] / 2;
-    ac = i === 0 ? h : ac + adj[i - 1] / 2 + h + basePadding;
-    adjCenters.push(ac);
-  }
+  const adjCenters = packCenters(adj, basePadding);
   const realLeft = adjCenters[NUM_IMAGINARY] - adj[NUM_IMAGINARY] / 2;
   const realRight = adjCenters[NUM_IMAGINARY + n - 1] + adj[NUM_IMAGINARY + n - 1] / 2;
   const centeringShift = (restingL - (realRight - realLeft)) / 2;
@@ -785,6 +786,34 @@ function legacyDeltas({ restStarts, restSize, sf, spacing, magnify, pointer }) {
   layout.measure(withWaiting, false, true);
   check(layout.iconDrift.every((d) => d === 0), 'the measured slots did not move');
   check(layout.settled === false, 'but a fresh unallocated item keeps the frame from counting as settled');
+
+  // #30: an icon the Dash did build but that cannot be measured (NaN
+  // position or size, e.g. a Dash rebuilt off the stage) is a hole in the
+  // span: the platter's learned pad must not be taken from such a frame
+  const holes = {
+    'NaN position': (it) => { it.get_transformed_position = () => [NaN, NaN]; },
+    'undefined position': (it) => { it.get_transformed_position = () => undefined; },
+    'NaN size': (it) => { it.width = NaN; it.height = NaN; },
+  };
+  for (const [how, apply] of Object.entries(holes)) {
+    for (const which of [0, 1, 2]) {
+      const set = [mk('h1'), mk('h2'), mk('h3')];
+      place(set);
+      layout.measure(set, false, true);
+      layout.measure(set, false, true);
+      apply(set[which]);
+      layout.measure(set, false, true);
+      check(layout.icons.length === 2, `${how} on icon ${which}: it is left out of the frame`);
+      check(layout.settled === false, `${how} on icon ${which}: the frame does not count as settled`);
+    }
+  }
+  // an icon without an `_icon` is not a dock item at all: no hole
+  const noIcon = [mk('n1'), mk('n2'), mk('n3')];
+  place(noIcon);
+  noIcon[1]._icon = null;
+  layout.measure(noIcon, false, true);
+  layout.measure(noIcon, false, true);
+  check(layout.settled === true, 'a container without an icon is not a hole in the slots');
 
   // the platter follows the icons' own slots (no live dash size mixed in):
   // the layout reports the measured span and whether the slots are steady
