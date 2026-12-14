@@ -106,8 +106,9 @@ export function applySource(renderer, icon, source) {
  */
 export function easeNormalization(normalizer, renderer, icon, source, baseSize) {
   const normSrc = source.gicon || source.name || icon._icon.gicon;
+  const newImage = renderer._normSrc !== normSrc;
   if (
-    renderer._normSrc !== normSrc ||
+    newImage ||
     renderer._normBase !== baseSize ||
     renderer._normVersion !== normalizer.version
   ) {
@@ -117,9 +118,12 @@ export function easeNormalization(normalizer, renderer, icon, source, baseSize) 
     renderer._norm = normalizer.get(normSrc, baseSize);
   }
   const norm = renderer._norm || IDENTITY_NORMALIZATION;
-  const appliedK = easeToward(renderer._appliedK ?? 1, norm.k);
-  renderer._appliedDx = easeToward(renderer._appliedDx ?? 0, norm.dx);
-  renderer._appliedDy = easeToward(renderer._appliedDy ?? 0, norm.dy);
+  // a pooled renderer now showing another image starts neutral: the correction
+  // eased for the previous art would push this one into the running dot (the
+  // renderer's own _appliedK stays until sizeRenderer has used it)
+  const appliedK = easeToward(newImage ? 1 : (renderer._appliedK ?? 1), norm.k);
+  renderer._appliedDx = easeToward(newImage ? 0 : (renderer._appliedDx ?? 0), norm.dx);
+  renderer._appliedDy = easeToward(newImage ? 0 : (renderer._appliedDy ?? 0), norm.dy);
   icon._contentFill = easeToward(icon._contentFill ?? 1, norm.fill);
   return appliedK;
 }
