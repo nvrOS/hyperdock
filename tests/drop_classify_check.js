@@ -230,15 +230,27 @@ check(
   check(got.text === '/home/u/a.txt', 'the plain text is reported');
 }
 {
+  // The browser-anchor attack: a web page offers an anchor with a file: href. The
+  // browser's markers next to the file URIs mean the drag is not from a file manager.
+  const anchor = (extra) => ({
+    'text/uri-list': utf8('file:///home/u/Documents\n'),
+    'text/plain': utf8('file:///home/u/Documents'),
+    ...extra,
+  });
+  for (const [mime, value] of [
+    ['text/x-moz-url', utf16('file:///home/u/Documents\nDocuments')],
+    ['_NETSCAPE_URL', 'file:///home/u/Documents\nDocuments'],
+    ['text/html', utf8('<a href="file:///home/u/Documents">x</a>')],
+  ]) {
+    const got = classifyPayload(anchor({ [mime]: value }));
+    check(got.kind !== 'files', `file URIs next to ${mime} are not files`);
+    check(same(got.uris, []), `...and carry no file URIs (${mime})`);
+  }
   const got = classifyPayload({
     'text/uri-list': utf8('file:///home/u/a.txt\n'),
-    'text/plain': utf8('file:///home/u/a.txt'),
     'text/html': utf8('<a href="https://example.com/">x</a>'),
   });
-  check(
-    got.kind === 'files',
-    'file payloads beat a link in the html (bytes decode too)'
-  );
+  check(got.kind !== 'files', 'a link in the html does not make file URIs files');
 }
 check(
   same(

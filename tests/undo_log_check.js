@@ -187,9 +187,59 @@ log.settle(redoPlan, true);
 check(same(plan(log.undo()), { op: 'trash', items: [{ from: '/h/a copy' }] }), 'ok without actual items changes nothing');
 log.settle({ id: 999 }, true, [{ from: 'x', to: 'y' }]);
 check(log.canRedo() && !log.canUndo(), 'An unknown plan id is ignored');
-const pending = log.redo();
-log.undo();
-log.settle(pending, true, [{ from: '/h/a', to: '/h/q' }]);
-check(same(plan(log.redo()), { op: 'copy', items: [{ from: '/h/a', to: '/h/q' }] }), 'An entry in the redo stack adopts the actual items too');
+
+// ---- the undo-versus-redo race: a plan that reports back late is stale ----------
+log = new UndoLog();
+log.push(copy);
+const latePlan = log.undo();
+const racePlan = log.redo(); // the user pressed redo before the undo reported back
+log.settle(latePlan, true, [{ from: '/h/a copy', to: 'trash:///a copy' }]);
+check(same(plan(log.undo()), { op: 'trash', items: [{ from: '/h/a copy' }] }), 'A stale undo plan changes nothing');
+log.settle(racePlan, false);
+check(log.canRedo() && !log.canUndo(), 'A stale redo plan does not drop the entry that was undone again');
+
+// undo, redo, undo again before the first undo reported back: the first plan is stale
+log = new UndoLog();
+log.push(copy);
+const firstUndo = log.undo();
+log.redo();
+const secondUndo = log.undo();
+log.settle(firstUndo, false);
+check(log.canRedo(), 'A stale undo plan with the same id and direction does not drop the entry');
+log.settle(secondUndo, true, [{ from: '/h/a copy', to: 'trash:///a copy 2' }]);
+check(same(plan(log.redo()), copy), 'The current undo plan still settles');
+
+log = new UndoLog();
+log.push(rename);
+const stalePlan = log.undo();
+log.push(move); // a new operation clears the redo stack
+log.settle(stalePlan, false);
+check(same(plan(log.undo()), { op: 'move', items: [{ from: '/h/d/a', to: '/h/a' }, { from: '/h/d/b', to: '/h/b' }] }), 'A plan whose entry was cleared by a push is ignored and the new entry survives');
+
+// ---- an undo plan reports its paths in the plan's direction ------------------------
+log = new UndoLog();
+log.push(trash);
+let undoPlan = log.undo();
+// restoring found 'a' taken and put the file at 'a 2'
+log.settle(undoPlan, true, [{ from: 'trash:///a', to: '/h/a 2' }]);
+check(same(plan(log.redo()), { op: 'trash', items: [{ from: '/h/a 2', to: 'trash:///a' }] }), 'Redo trashes the file where the undo really restored it');
+
+log = new UndoLog();
+log.push(rename);
+undoPlan = log.undo();
+log.settle(undoPlan, true, [{ from: '/h/b', to: '/h/a 2' }]);
+check(same(plan(log.redo()), { op: 'rename', items: [{ from: '/h/a 2', to: '/h/b' }] }), 'A renamed undo of a rename is redone from the real name');
+
+log = new UndoLog();
+log.push(move);
+undoPlan = log.undo();
+log.settle(undoPlan, true, [{ from: '/h/d/a', to: '/h/a 2' }, { from: '/h/d/b', to: '/h/b' }]);
+check(same(plan(log.redo()), { op: 'move', items: [{ from: '/h/a 2', to: '/h/d/a' }, { from: '/h/b', to: '/h/d/b' }] }), 'A renamed undo of a move is redone from the real path');
+
+log = new UndoLog();
+log.push(copy);
+undoPlan = log.undo();
+log.settle(undoPlan, true, [{ from: '/h/a copy', to: 'trash:///a copy' }]);
+check(same(plan(log.redo()), copy), 'Undoing a copy keeps the copy entry');
 
 finish();
