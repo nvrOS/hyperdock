@@ -17,7 +17,9 @@
 //     x-special/gnome-copied-files whose lines are ALL file:// URIs (the glue
 //     passes a Gdk.FileList as text/uri-list). A text/plain of file URIs is
 //     only `text`: a web page controls text/plain and must not gain authority
-//     over trash or move.
+//     over trash or move. A drag that offers any browser marker format
+//     (text/x-moz-url, _NETSCAPE_URL, text/html, chromium/x-renderer-taint) is
+//     never `files`, whatever its uri-list says.
 //   * `url` needs a text/x-moz-url or _NETSCAPE_URL with a link, or a
 //     text/uri-list or text/plain made only of http(s) URLs; any other
 //     payload with a URL inside (including a uri-list that mixes a file and
@@ -62,7 +64,31 @@ const isFileLine = (line) => FILE_URI_RE.test(line);
 const isLinkLine = (line) =>
   HTTP_URL_RE.test(line) && normalizeUrl(line) !== null;
 
-function fileUris(texts) {
+// A drag that also carries browser markers comes from a web page, which controls
+// every payload of it: an anchor with a file: href offers the same text/uri-list a
+// file manager would. Such a drag never gets the authority of `files`. The markers
+// are read from the names of the offered formats as well as from the payloads: the
+// protocol decodes payloads only for non-file drags and caps them, so a payload may
+// be missing while its format is still announced. Chromium adds the taint format to
+// every drag a page starts. Real downloads dragged out of a browser's own panel
+// carry the markers too and are refused as `files`: the price of not trusting a page.
+const BROWSER_MARKERS = new Set([
+  'text/x-moz-url',
+  '_netscape_url',
+  'text/html',
+  'chromium/x-renderer-taint',
+]);
+// Browser-internal format families (Firefox's application/x-moz-* and text/_moz_*,
+// Chromium's chromium/*): a drag that carries one did not come from a file manager.
+// A page in another engine (WebKitGTK) may offer none of these and is not caught;
+// that needs a manual test with a real browser (docs/STACK_INTERACTIONS.md, 6.5).
+const BROWSER_MARKER_PREFIXES = ['application/x-moz-', 'text/_moz_', 'chromium/', 'text/x-moz-'];
+
+const isBrowserMarker = (mime) =>
+  BROWSER_MARKERS.has(mime) || BROWSER_MARKER_PREFIXES.some((prefix) => mime.startsWith(prefix));
+
+function fileUris(texts, formats) {
+  if ([...texts.keys(), ...formats].some(isBrowserMarker)) return null;
   for (const mime of FILE_MIMES) {
     if (!texts.has(mime)) continue;
     const lines = linesOf(mime, texts.get(mime));
@@ -114,12 +140,18 @@ const result = (kind, parts = {}) => ({
 });
 
 // payloads: { [mimetype]: string | Uint8Array }
+// formats: every mimetype the drag offered (names only), when the glue knows them
 // -> { kind: 'files' | 'url' | 'text-url' | 'image' | 'text' | 'none',
 //      uris, links, text }
-export function classifyPayload(payloads) {
+export function classifyPayload(payloads, formats = []) {
   const texts = payloadTexts(payloads);
   const text = plainText(texts);
-  const uris = fileUris(texts);
+  const offered = new Set(
+    Array.isArray(formats)
+      ? formats.filter((name) => typeof name === 'string').map(baseMime)
+      : []
+  );
+  const uris = fileUris(texts, offered);
   if (uris !== null) return result('files', { uris, text });
   const links = linksFromTexts(texts);
   if (links.length > 0) {

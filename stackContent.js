@@ -102,17 +102,9 @@ export class StackContent {
       actor.destroy();
       this._realized.delete(number);
     });
-    const s = this._scale;
     const [inFrom, inTo] = visibleSlice(cells, top, height, 0);
     for (let number = from; number < to; number++) {
-      if (this._realized.has(number)) continue;
-      const rect = cells[number];
-      const inView = number >= inFrom && number < inTo;
-      const cell = this._makeCell(this._items[number], rect, inView);
-      cell.set_position(rect.x * s, rect.y * s);
-      cell.set_size(rect.w * s, rect.h * s);
-      this._canvas.add_child(cell);
-      this._realized.set(number, cell);
+      this._makeCellAt(number, number >= inFrom && number < inTo);
     }
     // cells made as margin that the window has reached
     for (let number = inFrom; number < inTo; number++) {
@@ -122,9 +114,32 @@ export class StackContent {
     }
   }
 
+  // Makes cell `number` if it is missing and places it, as `_sync` does
+  _makeCellAt(number, inView) {
+    if (this._realized.has(number)) return this._realized.get(number);
+    const s = this._scale;
+    const rect = this.layout.cells[number];
+    const cell = this._makeCell(this._items[number], rect, inView);
+    cell.set_position(rect.x * s, rect.y * s);
+    cell.set_size(rect.w * s, rect.h * s);
+    this._canvas.add_child(cell);
+    this._realized.set(number, cell);
+    return cell;
+  }
+
   // The items whose cells exist now (what is on screen or a page away)
   realizedItems() {
     return [...this._realized.keys()].map((number) => this._items[number]);
+  }
+
+  // fn(number, actor) for every cell that exists now
+  forEachCell(fn) {
+    this._realized.forEach((actor, number) => fn(number, actor));
+  }
+
+  // The items of all batches in reading order (a cell's `number` indexes it)
+  get items() {
+    return this._items;
   }
 
   // The actor of cell `number` if it is on screen now, else null.
@@ -132,14 +147,30 @@ export class StackContent {
     return this._realized.get(number) ?? null;
   }
 
-  // Scrolls cell `number` (reading order across all batches) into view.
+  // Scrolls cell `number` (reading order across all batches) into view; the
+  // first row of a batch brings its header along.
   ensureVisible(number) {
-    const rect = this.layout.cells[number];
-    if (!rect) return;
+    const cell = this.layout.cells[number];
+    if (!cell) return;
+    const header = this.layout.headers.find((hd) => hd.y + hd.h === cell.y);
+    const rect = header ? { ...cell, y: header.y, h: cell.h + header.h } : cell;
     const s = this._scale;
     const { top, height } = this._window();
+    // a list that was just built is not allocated yet: its adjustment spans
+    // nothing and would clamp the scroll back to the top
+    const spanned = this.layout.height * s;
+    if (this._adjustment.upper < spanned) this._adjustment.upper = spanned;
     this._adjustment.value = scrollToReveal(rect, top, height) * s;
     this._sync();
+  }
+
+  // Cell `number` brought into view and made now, not on the idle after the
+  // scroll: for what needs its actor at once (the rename entry of a new
+  // folder, in a list rebuilt at the top whose folder sorts below the first
+  // page). Returns its actor.
+  realize(number) {
+    this.ensureVisible(number);
+    return this._realized.get(number) ?? (this.layout.cells[number] ? this._makeCellAt(number, true) : null);
   }
 
   destroy() {
