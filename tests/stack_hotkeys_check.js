@@ -46,6 +46,14 @@ check(latinKey(68, 'F2') === 'f2', 'F2 stays F2');
 check(latinKey(65, 'space') === 'space', 'space stays space');
 check(latinKey(34, 'Cyrillic_ha') === 'cyrillic_ha', 'a keycode outside the letter rows is not remapped');
 check(latinKey(undefined, 'Escape') === 'escape', 'an undefined keycode falls back to the key');
+// Only a letter of a non-Latin script falls back to the keycode (ticket 78)
+check(latinKey(52, 'semicolon') === 'semicolon', 'Dvorak: keycode 52 is the semicolon, not z');
+check(latinKey(55, 'period') === 'period', 'Bepo: keycode 55 is the period, not v');
+check(latinKey(55, '.') === '.', 'a literal period on keycode 55 stays a period');
+check(latinKey(24, 'eacute') === 'eacute', 'a Latin letter with an accent (Bepo, AZERTY) is not remapped to the QWERTY letter');
+check(latinKey(54, 'Greek_psi') === 'c' && latinKey(54, 'hebrew_bet') === 'c' && latinKey(54, 'Arabic_alef') === 'c', 'Greek, Hebrew and Arabic letters use the keycode');
+check(latinKey(54, 'Ukrainian_i') === 'c' && latinKey(54, 'U0441') === 'c', 'Ukrainian names and Unicode keysyms of Cyrillic letters use the keycode');
+check(latinKey(54, 'U00E9') === 'u00e9', 'a Unicode keysym of a Latin letter is not remapped');
 check(latinKey(54, undefined) === 'c', 'an undefined key with a letter keycode is that letter');
 check(latinKey(10, undefined) === '', 'an undefined key on a non-letter keycode is the empty string');
 check(latinKey(37, 'Control_L') === 'control_l', 'a modifier keysym is only lower-cased');
@@ -72,6 +80,11 @@ check(!same(commandFor(RU('j', 54), BROWSE), { command: 'copy' }), 'Dvorak: a "j
 check(latinKey(31, 'c') === 'c' && latinKey(54, 'j') === 'j' && latinKey(54, 'J') === 'j', 'a layout that produces an ASCII letter keeps its own letter');
 check(same(commandFor(RU('Cyrillic_es', 54), ctxOf({ stack: READ_ONLY })), { command: 'copy' }), 'Ctrl+C in Russian also works on a read-only folder');
 check(same(commandFor(RU('Cyrillic_che', 53), ctxOf({ stack: READ_ONLY })), { command: 'nop' }), 'Ctrl+X in Russian on a read-only folder is consumed, not typed');
+
+// ---- punctuation on Latin layouts is not a command (ticket 78) -------------------
+check(commandFor(RU('semicolon', 52), BROWSE) === null, 'Dvorak: Ctrl+semicolon (keycode 52) is not undo');
+check(commandFor(RU('period', 55), BROWSE) === null, 'Bepo: Ctrl+period (keycode 55) is not paste');
+check(same(commandFor(RU('Cyrillic_es', 54), BROWSE), { command: 'copy' }), 'the Russian Ctrl+C still copies');
 
 // ---- the table: each row allowed here, refused there ---------------------------------
 const NAV_FREE = { stack: RECENTS, hasSelection: false, clipboardHasFiles: false };

@@ -62,7 +62,13 @@ const isFileLine = (line) => FILE_URI_RE.test(line);
 const isLinkLine = (line) =>
   HTTP_URL_RE.test(line) && normalizeUrl(line) !== null;
 
+// A drag that also carries browser markers comes from a web page, which controls
+// every payload of it: an anchor with a file: href offers the same text/uri-list a
+// file manager would. Such a drag never gets the authority of `files`.
+const BROWSER_MARKERS = ['text/x-moz-url', '_netscape_url', 'text/html'];
+
 function fileUris(texts) {
+  if (BROWSER_MARKERS.some((mime) => texts.has(mime))) return null;
   for (const mime of FILE_MIMES) {
     if (!texts.has(mime)) continue;
     const lines = linesOf(mime, texts.get(mime));
