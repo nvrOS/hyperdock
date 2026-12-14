@@ -341,7 +341,7 @@ export const SettingsKeys = (patch) => {
       widget_type: 'switch',
     },
     'file-drops': {
-      default_value: false,
+      default_value: true,
       widget_type: 'switch',
     },
     'clock-icon': {

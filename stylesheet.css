@@ -58,3 +58,16 @@
   border: 1px solid rgba(0, 0, 0, 0.25);
   border-radius: 12px;
 }
+
+/* file-drops: ring around the dock item a drag would drop on */
+.d2da-drop-ring {
+  border: 3px solid rgba(53, 132, 228, 0.95);
+  border-radius: 16px;
+  background-color: rgba(53, 132, 228, 0.18);
+}
+
+/* file-drops: line marking the gap a drop between dock items lands in */
+.d2da-drop-marker {
+  background-color: rgba(53, 132, 228, 0.95);
+  border-radius: 2px;
+}

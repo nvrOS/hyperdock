@@ -13,16 +13,31 @@
 //                         id <drag>
 //           "hide"        unmap them once any drop in flight is delivered
 //           "target 0|1"  whether the pointer is over a dock item that takes
-//                         files; decides the drag cursor and whether a drop
-//                         is accepted
+//                         what the drag offers; decides the drag cursor (the
+//                         refuse cursor when 0) and whether a drop is
+//                         accepted. The helper never reads a drop the Shell
+//                         refused, so text and web links on a stack or the
+//                         Trash are never even read.
 //   stdout  {"ready":true}  once commands are read; the Shell sends no "show"
 //           before it
+//           {"enter":{"drag":<drag>,"formats":["text/uri-list",...],
+//            "fileList":<bool>}}  the mimetypes a drag offers (fileList: a
+//           Gdk.FileList, which sandboxed apps offer instead of a uri-list),
+//           sent when it enters a drop window, so the Shell can pick the
+//           cursor before any drop
+//           {"peek":{"drag":<drag>,"uris":[...]}}  a text/uri-list read ahead
+//           (Wayland allows it): files from a file manager or a link from
+//           Chrome, so a target can be refused early
 //           {"accepted":<drag>}  a drop of that drag was taken; its "drop"
 //           line follows once the data is read, so the Shell keeps where
 //           the drag ended however many drags begin meanwhile
-//           {"drop":{"uris":[...],"drag":<drag>}}  the drag id is the one
+//           {"drop":{"drag":<drag>,"uris":[...],"formats":[...],
+//            "payloads":{"<mime>":"<base64>"}}}  the drag id is the one
 //           shown when the drop entered, so the Shell can route a drop read
-//           after the next drag began; uris is empty when reading failed
+//           after the next drag began; uris is the file/URI list (empty when
+//           none or reading failed); payloads holds the raw bytes of the
+//           other text/image formats, only for a drop that is not a plain list
+//           of file: URIs (PAYLOAD_MIMES, each with a size cap)
 //           {"leave":<drag>}  the drag left a drop window without dropping
 //           (moved off the dock, or ended or was cancelled over it)
 // EOF on stdin ends the process, so it never outlives the extension.
@@ -33,7 +48,25 @@ import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 
+import {parseUriList} from '../stackClipboard.js';
+
 const URI_LIST = 'text/uri-list';
+const MOZ_URL = 'text/x-moz-url';
+// A uri-list is read for files and links alike; this many bytes are plenty
+const URI_LIST_CAP = 16 * 1024 * 1024;
+// Read for a drop that carries no local files (a link, text, an image), in
+// this order; `offered` is every spelling the source may use, the first it
+// offers wins, and no read ever goes beyond `cap` bytes
+const PAYLOAD_MIMES = [
+  {key: MOZ_URL, offered: [MOZ_URL], cap: 64 * 1024},
+  {key: 'text/html', offered: ['text/html'], cap: 256 * 1024},
+  {
+    key: 'text/plain',
+    offered: ['text/plain;charset=utf-8', 'text/plain'],
+    cap: 256 * 1024,
+  },
+  {key: 'image/png', offered: ['image/png'], cap: 16 * 1024 * 1024},
+];
 // the extension runs the trash / open / move itself: COPY keeps the source
 // from deleting its file after the drop
 const ACTION = Gdk.DragAction.COPY;
@@ -81,41 +114,66 @@ function status(drop) {
   return action;
 }
 
-function parseUriList(text) {
-  // RFC 2483: CRLF separated, '#' starts a comment line
-  return text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length && !l.startsWith('#'));
-}
+const CHUNK = 64 * 1024;
 
-function readUris(drop) {
+// The bytes of the first of `mimes` the source offers, never more than `cap`
+// of them: a stream longer than that is abandoned, not buffered.
+function readMime(drop, mimes, cap) {
   return new Promise((resolve, reject) => {
-    drop.read_async([URI_LIST], GLib.PRIORITY_DEFAULT, null, (d, res) => {
+    drop.read_async(mimes, GLib.PRIORITY_DEFAULT, null, (d, res) => {
+      let stream;
       try {
-        const [stream] = d.read_finish(res);
-        const out = Gio.MemoryOutputStream.new_resizable();
-        out.splice_async(
-          stream,
-          Gio.OutputStreamSpliceFlags.CLOSE_SOURCE |
-            Gio.OutputStreamSpliceFlags.CLOSE_TARGET,
-          GLib.PRIORITY_DEFAULT,
-          null,
-          (o, r) => {
-            try {
-              o.splice_finish(r);
-              const bytes = o.steal_as_bytes().toArray();
-              resolve(parseUriList(new TextDecoder().decode(bytes)));
-            } catch (e) {
-              reject(e);
-            }
-          }
-        );
+        [stream] = d.read_finish(res);
       } catch (e) {
         reject(e);
+        return;
       }
+      const chunks = [];
+      let total = 0;
+      const finish = (error) => {
+        stream.close_async(GLib.PRIORITY_DEFAULT, null, () => {});
+        if (error) {
+          reject(error);
+          return;
+        }
+        const bytes = new Uint8Array(total);
+        let at = 0;
+        chunks.forEach((chunk) => {
+          bytes.set(chunk, at);
+          at += chunk.length;
+        });
+        resolve(bytes);
+      };
+      const next = () => {
+        stream.read_bytes_async(CHUNK, GLib.PRIORITY_DEFAULT, null, (s, r) => {
+          let bytes;
+          try {
+            bytes = s.read_bytes_finish(r);
+          } catch (e) {
+            finish(e);
+            return;
+          }
+          if (bytes.get_size() === 0) {
+            finish(null);
+            return;
+          }
+          total += bytes.get_size();
+          if (total > cap) {
+            finish(new Error(`payload over ${cap} bytes`));
+            return;
+          }
+          chunks.push(bytes.toArray());
+          next();
+        });
+      };
+      next();
     });
   });
+}
+
+async function readUris(drop) {
+  const bytes = await readMime(drop, [URI_LIST], URI_LIST_CAP);
+  return parseUriList(new TextDecoder().decode(bytes));
 }
 
 // Sandboxed sources may offer only the portal file list; GTK converts it
@@ -140,17 +198,38 @@ function readFileList(drop) {
 async function deliver(drop, drag) {
   pendingReads++;
   let uris = [];
+  const payloads = {};
+  const formats = drop.get_formats();
   try {
-    const formats = drop.get_formats();
-    uris = formats.contain_mime_type(URI_LIST)
-      ? await readUris(drop)
-      : await readFileList(drop);
+    if (formats.contain_mime_type(URI_LIST)) {
+      uris = await readUris(drop);
+    } else if (formats.contain_gtype(Gdk.FileList.$gtype)) {
+      uris = await readFileList(drop);
+    }
   } catch (e) {
-    printerr(`d2da file-drops: reading the drop failed: ${e.message}`);
+    printerr(`d2da file-drops: reading the uri list failed: ${e.message}`);
   }
-  drop.finish(uris.length ? ACTION : 0);
+  // local files need nothing else; links, text and images do
+  if (!uris.length || uris.some((u) => !u.startsWith('file:'))) {
+    for (const {key, offered, cap} of PAYLOAD_MIMES) {
+      if (!offered.some((m) => formats.contain_mime_type(m))) continue;
+      // an image dragged out of a page also offers its link as text: the
+      // picture is only worth its bytes when nothing readable came along
+      if (key === 'image/png' && (payloads['text/plain'] || uris.length)) {
+        continue;
+      }
+      try {
+        const bytes = await readMime(drop, offered, cap);
+        payloads[key] = GLib.base64_encode(bytes);
+      } catch (e) {
+        printerr(`d2da file-drops: reading ${key} failed: ${e.message}`);
+      }
+    }
+  }
+  const got = uris.length || Object.keys(payloads).length;
+  drop.finish(got ? ACTION : 0);
   // also when empty: it releases the drop the Shell holds since "accepted"
-  send({drop: {uris, drag}});
+  send({drop: {drag, uris, formats: formats.get_mime_types() ?? [], payloads}});
   pendingReads--;
   if (hideId === -1) hideNow();
 }
@@ -173,13 +252,31 @@ function createWindow() {
   });
   const target = new Gtk.DropTargetAsync({
     actions: ACTION,
-    formats: Gdk.ContentFormats.new([URI_LIST]).union(
-      Gdk.ContentFormats.new_for_gtype(Gdk.FileList.$gtype)
-    ),
+    formats: Gdk.ContentFormats.new([
+      URI_LIST,
+      ...PAYLOAD_MIMES.flatMap((p) => p.offered),
+    ]).union(Gdk.ContentFormats.new_for_gtype(Gdk.FileList.$gtype)),
   });
   target.connect('drag-enter', (_t, drop) => {
     currentDrop = drop;
     dragOf.set(drop, currentDrag);
+    const drag = currentDrag;
+    // the mimetypes themselves, not GTK's converted gtypes
+    const mimes = drop.get_formats().get_mime_types() ?? [];
+    send({
+      enter: {
+        drag,
+        formats: mimes,
+        fileList: drop.get_formats().contain_gtype(Gdk.FileList.$gtype),
+      },
+    });
+    // a text/uri-list is files from a file manager and a link from Chrome;
+    // Firefox's x-moz-url already says link
+    if (mimes.includes(URI_LIST) && !mimes.includes(MOZ_URL)) {
+      readUris(drop)
+        .then((uris) => send({peek: {drag, uris}}))
+        .catch((e) => printerr(`d2da file-drops: peek failed: ${e.message}`));
+    }
     return status(drop);
   });
   target.connect('drag-motion', (_t, drop) => status(drop));
