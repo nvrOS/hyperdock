@@ -143,6 +143,19 @@ export const DockItemList = GObject.registerClass(
         showFanList(dock, target, files);
       };
 
+      // A drag hovering the stack opens its folder as a grid with no modal
+      // grab (the drag of another client must go on); null when there is no
+      // folder to open.
+      target._openSpring = () => {
+        if (!f.folder) return null;
+        f.prepare();
+        let files = f.files() || [];
+        if (!files.length) return null;
+        dock._destroyList();
+        dock._stackPanel = new StackPanel(dock, target, f.stack, files, 'grid', true);
+        return dock._stackPanel;
+      };
+
       return target;
     }
 

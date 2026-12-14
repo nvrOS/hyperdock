@@ -9,6 +9,7 @@
 #   D2DA_STACKS_OUT   where the log and PNGs go (default ./stacks-out)
 #   D2DA_STACKS_ONLY  comma list of steps (views, batches, group, recents); default all
 #   D2DA_STACKS_SCENARIO  scenario list (default stacks)
+#   D2DA_STACKS_TIMEOUT   seconds to wait for the scenarios to finish (default 240)
 # Isolation as in tools/visual-shell.sh: private D-Bus session, in-memory GSettings,
 # a scratch XDG_DATA_HOME and fixture folders; the user's dconf is never written.
 # A stub `xdg-open` first in PATH records what the dock opens.
@@ -25,7 +26,8 @@ if [ -z "$D2DA_STACKS_INNER" ]; then
 fi
 
 UUID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['uuid'])" "$REPO/metadata.json")
-WORK=$(mktemp -d)
+# on disk, not in /tmp (tmpfs): GIO refuses to trash from an "internal mount"
+WORK=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/hyperdock-stacks.XXXXXX")
 DATA=$WORK/data
 LOG=$OUT/shell.log
 mkdir -p "$DATA/gnome-shell/extensions" "$DATA/applications" "$DATA/icons-fixture" \
@@ -66,6 +68,18 @@ Terminal=false
 EOF
 done
 
+# an app that takes files and URLs (%U): the drop scenario drops them on its dock icon
+printf '#!/bin/sh\nfor a in "$@"; do echo "viewer $a" >>"%s"; done\n' "$OPENED" >"$WORK/bin/d2da-viewer"
+chmod +x "$WORK/bin/d2da-viewer"
+cat >"$DATA/applications/d2da-drop-viewer.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Drop Viewer
+Exec=d2da-viewer %U
+Icon=$DATA/icons-fixture/editor.svg
+Terminal=false
+EOF
+
 # fixtures: 42 downloads over several weeks, and 12 screenshots over two days
 python3 - "$WORK" <<'EOF'
 import os, sys, time
@@ -87,13 +101,13 @@ for i in range(12):
 EOF
 
 XDG_DATA_HOME=$DATA PATH="$WORK/bin:$PATH" \
-	D2DA_STACKS_OPENED=$OPENED D2DA_STACKS_VIEWS=${D2DA_STACKS_VIEWS:-} \
+	D2DA_STACKS_OPENED=$OPENED D2DA_STACKS_WORK=$WORK D2DA_STACKS_VIEWS=${D2DA_STACKS_VIEWS:-} \
 	D2DA_STACKS_FAVORITES=d2da-visual-terminal.desktop,d2da-visual-files.desktop \
 	D2DA_STACKS_RECENTS=d2da-stack-recent-calc.desktop,d2da-stack-recent-editor.desktop,d2da-stack-recent-settings.desktop \
 	D2DA_STACKS_ONLY=${D2DA_STACKS_ONLY:-} \
 	D2DA_PROBE=1 D2DA_PROBE_SCENARIO=${D2DA_STACKS_SCENARIO:-stacks} D2DA_PROBE_SHOTS=$OUT/shots \
 	GSETTINGS_BACKEND=memory \
-	D2DA_SMOKE_SETTINGS="downloads-icon=true downloads-path='$WORK/Downloads' trash-icon=true file-drops=true max-recent-items=0 recent-apps-count=20 folder-stacks='[{\"path\":\"$WORK/Pictures/Screenshots\",\"icon\":\"folder-pictures\",\"view\":\"grid\",\"sort\":\"date-added\"}]'" \
+	D2DA_SMOKE_SETTINGS="downloads-icon=true downloads-path='$WORK/Downloads' trash-icon=true screenshots-icon=false max-recent-items=0 recent-apps-count=20 folder-stacks='[{\"path\":\"$WORK/Pictures/Screenshots\",\"icon\":\"folder-pictures\",\"view\":\"grid\",\"sort\":\"date-added\"}]'" \
 	gnome-shell --headless --no-x11 --virtual-monitor 1200x800 >>"$LOG" 2>&1 &
 SHELL_PID=$!
 
@@ -112,7 +126,7 @@ want=$(echo "${D2DA_STACKS_SCENARIO:-stacks}" | tr ',' '\n' | grep -c .)
 i=0
 while [ "$(grep -c 'd2da-probe-scenario .*"done":true' "$LOG")" -lt "$want" ]; do
 	i=$((i + 1))
-	if [ $i -gt 240 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
+	if [ $i -gt "${D2DA_STACKS_TIMEOUT:-240}" ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
 		echo "FAIL: scenario did not finish (see $LOG)"
 		exit 1
 	fi

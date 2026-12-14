@@ -262,15 +262,16 @@ export function pressClosesPanel(popover, source) {
 export const StackPanel = GObject.registerClass(
   {},
   class StackPanel extends St.Widget {
-    _init(dock, target, stack, files, view) {
+    _init(dock, target, stack, files, view, spring = false) {
       super._init({
         name: 'd2daStackBackdrop',
-        reactive: true,
+        reactive: !spring,
         x: dock._monitor.x,
         y: dock._monitor.y,
         width: dock._monitor.width,
         height: dock._monitor.height,
       });
+      this.spring = spring;
       this.dock = dock;
       this._target = target;
       this._fileExplorer = dock.extension.file_explorer();
@@ -281,9 +282,13 @@ export const StackPanel = GObject.registerClass(
       Main.uiGroup.add_child(this);
       this._place();
       // modal like a real popup: Escape reaches us and a click anywhere else
-      // lands on the backdrop and closes the panel
-      this._grab = Main.pushModal(this);
-      this.grab_key_focus();
+      // lands on the backdrop and closes the panel. A spring panel (opened
+      // by a drag hovering the stack) takes no grab: a modal one wedges the
+      // drag of the client that started it.
+      if (!spring) {
+        this._grab = Main.pushModal(this);
+        this.grab_key_focus();
+      }
       this._animateIn();
     }
 

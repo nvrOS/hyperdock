@@ -40,6 +40,7 @@ Root cause, reproduced in a nested shell with a virtual pointer (`tools/stacks-s
 
 - Pure rules: `tests/stack_*_check.js` (run by `make test`).
 - Real input: `tools/stacks-shell.sh` boots a nested headless shell on a scratch data dir, clicks the stack items and the entries of their dropdowns with a virtual pointer (a stub `xdg-open` and stub app launchers prove the click arrived), checks the batch headers, the group's order and the single separator, and saves screenshots to `stacks-out/shots`.
+- Drops from other apps: `D2DA_STACKS_SCENARIO=stackint-dropin tools/stacks-shell.sh` runs a GTK4 source client (`apps/drop-source.js`, a window of rows offering a file, a folder, a `.desktop` file, Chrome and Firefox links, text and an image) and drags each row with a virtual pointer onto the Downloads and Screenshots stacks, the Trash and an app icon. It checks the files on disk (moved, both kept on a name collision, Ctrl copy, another file system, a folder with everything inside), what the source client was told (taken or refused), the ring and the label while the drag hovers, a stub launcher, a mock Files (`apps/mock-nautilus.js`) for the Files route, and a stub web server that must be asked for nothing. `D2DA_DROPIN_ONLY=stack,trash` runs some steps; screenshots go to `stacks-out/shots`. Real Files, Firefox and Chrome are not in the nested shell: the payload shapes follow their documented conventions and the real programs are a manual check.
 
 ## What comes next
 
