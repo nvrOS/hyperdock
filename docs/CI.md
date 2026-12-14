@@ -53,6 +53,7 @@ const { module } = await importWithStubs('launcherEntry.js', {
 | `desktop_escape_check.js` | `.desktop` value/Exec escaping, round-tripped through the real keyfile and shell parsers for hostile paths |
 | `geometry_check.js` | `isInRect` / `isOverlapRect` / distance helpers behind hit-testing and intellihide |
 | `timer_check.js`, `window_tracker_check.js`, `compat_baseline_check.js` | timer hardening, window tracking lifecycle, Shell compatibility layer |
+| `menu_release_check.js` | a destroyed dock menu with a submenu is not left reachable from the Shell's signal tracker (hyperdock#107), against `tests/shell_menu_tracking_model.js`, a model of the Shell's `signalTracker.js` and the `popupMenu.js` calls into it |
 
 Layout sizing and the separator invariant (#2) ship their checks with the change that
 introduces them, as `tests/<name>_check.js`: the runner picks them up with no wiring.

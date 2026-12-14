@@ -17,6 +17,7 @@ import * as Compat from './compat.js';
 import * as Fav from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { DragOffGesture, HOLD_MS, isOutside, removalKind } from './dragOff.js';
+import { releaseSubMenus } from './menuRelease.js';
 
 import Clutter from 'gi://Clutter';
 import Graphene from 'gi://Graphene';
@@ -93,8 +94,7 @@ export class DockInteractions {
     this.endIconDrag();
     this._removeLabel?.destroy();
     this._removeLabel = null;
-    this._menu?.destroy();
-    this._menu = null;
+    this._destroyMenu();
     this._menuManager = null;
     this._menuAnchor?.destroy();
     this._menuAnchor = null;
@@ -323,11 +323,15 @@ export class DockInteractions {
         break;
     }
     // the arrow side is fixed at construction: rebuild after a dock move
-    if (this._menu && this._menuSide !== side) {
-      this._menu.destroy();
-      this._menu = null;
-    }
+    if (this._menuSide !== side) this._destroyMenu();
     if (!this._menu) this._buildMenu(side);
+  }
+
+  _destroyMenu() {
+    if (!this._menu) return;
+    releaseSubMenus(this._menu);
+    this._menu.destroy();
+    this._menu = null;
   }
 
   _openMenu(x, y, showApps = false) {

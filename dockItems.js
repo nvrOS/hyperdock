@@ -25,6 +25,7 @@ import {
 import { DockPosition } from './dock.js';
 import { indicatorBand, indicatorPlacement, visibleEdge } from './iconGeometry.js';
 import { TranslationFollower } from './overlayFollow.js';
+import { releaseSubMenus } from './menuRelease.js';
 
 // gap between the running indicator and the dock edge, share of the icon size
 const INDICATOR_EDGE_MARGIN = 0.06;
@@ -53,7 +54,7 @@ function dockEdge(dock, renderOffset) {
   }
 }
 
-class DockItemMenu extends PopupMenu.PopupMenu {
+export class DockItemMenu extends PopupMenu.PopupMenu {
   constructor(sourceActor, side = St.Side.TOP, params = {}) {
     if (Clutter.get_default_text_direction() === Clutter.TextDirection.RTL) {
       if (side === St.Side.LEFT) side = St.Side.RIGHT;
@@ -163,6 +164,7 @@ class DockItemMenu extends PopupMenu.PopupMenu {
       dialog.close();
       dialog.destroy();
     }
+    releaseSubMenus(this);
     super.destroy();
   }
 }
