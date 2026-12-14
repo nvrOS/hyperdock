@@ -15,30 +15,25 @@
 // dock" is everything the dock shows as an app (pinned, running, the apps in the
 // Recents stack), compared by appGridPileDock.js keys, not by exact id.
 
-import { appKeys, meets } from './appGridPileDock.js';
+import { appKeys, groupSameApps } from './appGridPileDock.js';
+import { isHelperId } from './appHelperId.js';
 
-// the dock's own launcher entries (Trash, Downloads, Recents, mounts, ...)
-const HELPER_SUFFIX = '-hyperdock.desktop';
 
-export function isHelperId(id) {
-  return id.endsWith(HELPER_SUFFIX);
-}
-
-// The first `count` ids of `ids`, skipping helpers, anything whose keys meet
-// `skip` (a Set of keys, grown with every pick so repeats under another id are
-// skipped too) and whatever `usable(id)` rejects (no visible entry, no icon
-// file).
-function take(ids, count, skip, usable, keysOf) {
+// The first `count` ids of `ids`, skipping helpers, every app whose group is in
+// `skip` (a Set of groupSameApps() numbers, grown with every pick so repeats
+// under another id are skipped too) and whatever `usable(id)` rejects (no
+// visible entry, no icon file).
+function take(ids, count, skip, usable, groupOf) {
   const picked = [];
   if (!(count > 0)) return picked;
   for (const id of ids) {
     if (picked.length >= count) break;
     if (!id || isHelperId(id)) continue;
-    const keys = keysOf(id);
-    if (meets(keys, skip)) continue;
+    const group = groupOf.get(id);
+    if (skip.has(group)) continue;
     if (!usable(id)) continue;
     picked.push(id);
-    for (const key of keys) skip.add(key);
+    skip.add(group);
   }
   return picked;
 }
@@ -66,7 +61,7 @@ export function interleave(frequent, recent) {
 // mostUsed:   app ids, most used first (Shell.AppUsage)
 // installed:  [{id, time}] of every app with a visible launcher, time = when
 //             it was first seen installed (appFirstSeen.js)
-// dockKeys:   Set of appGridPileDock.js keys of everything the dock shows
+// dockKeys:   appGridPileDock.js keys of each app the dock shows, string[][]
 // usable(id): true when the app can be drawn (visible entry, icon file)
 // keysOf(id): the keys of an app, appKeys() plus what the launcher declares
 // -> { frequent, recent, order }; order is what the pile shows, top first
@@ -79,9 +74,18 @@ export function selectPileApps({
   recentCount,
   keysOf = appKeys,
 }) {
-  const skip = new Set(dockKeys);
-  const frequent = take(mostUsed, frequentCount, skip, usable, keysOf);
+  // Which launchers are one app is decided over the dock's apps and every
+  // candidate together, not candidate by candidate: an app that only matches
+  // another launcher of a dock app is the dock's app too, whatever the order of
+  // the lists and the counts of the groups.
+  const candidates = [...new Set([...mostUsed, ...installed.map((entry) => entry.id)])].filter(
+    (id) => id && !isHelperId(id)
+  );
+  const groups = groupSameApps([...dockKeys, ...candidates.map((id) => keysOf(id))]);
+  const groupOf = new Map(candidates.map((id, i) => [id, groups[dockKeys.length + i]]));
+  const skip = new Set(groups.slice(0, dockKeys.length));
+  const frequent = take(mostUsed, frequentCount, skip, usable, groupOf);
   // `skip` now holds the frequent apps too: no app in both groups
-  const recent = take(newestFirst(installed), recentCount, skip, usable, keysOf);
+  const recent = take(newestFirst(installed), recentCount, skip, usable, groupOf);
   return { frequent, recent, order: interleave(frequent, recent) };
 }

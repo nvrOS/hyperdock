@@ -17,8 +17,7 @@
 // in two or three type groups and every group would be half noise; the home is
 // the first group in TYPE_PRIORITY that any of its categories maps to.
 
-// the dock's own launcher entries (Trash, Downloads, Recents, mounts, ...)
-const HELPER_SUFFIX = '-hyperdock.desktop';
+import { isHelperId } from './appHelperId.js';
 
 export const DEFAULT_RECENT = 12;
 export const DEFAULT_FREQUENT = 12;
@@ -120,9 +119,6 @@ const TYPE_OF_CATEGORY = new Map(
 const WEB_APP_ID =
   /(^|\.)((chrome|chromium|brave|msedge|vivaldi|opera)-[a-p]{32}-[^/]+|FFPWA-[0-9A-Z]+)\.desktop$/;
 
-export function isHelperId(id) {
-  return typeof id === 'string' && id.endsWith(HELPER_SUFFIX);
-}
 
 export function isWebAppId(id) {
   return typeof id === 'string' && WEB_APP_ID.test(id);

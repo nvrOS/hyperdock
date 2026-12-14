@@ -35,6 +35,8 @@ import { Style } from './style.js';
 import { Dock } from './dock.js';
 import { Services } from './services.js';
 import { AppGridPile } from './appGridPile.js';
+import { createFirstSeenHolder } from './appFirstSeenStore.js';
+import { LauncherScreen } from './launcherScreen.js';
 import { Integrations } from './integrations.js';
 import { WindowTracker } from './windowTracker.js';
 import { WindowFeedback } from './windowFeedback.js';
@@ -78,6 +80,7 @@ const ACTION_ORDER = [
   'recents_debounce',
   'recent_apps',
   'app_grid_pile',
+  'launcher_screen',
   'keyboard_focus',
   'hotkeys_overlay',
   'animation_fps',
@@ -129,6 +132,13 @@ const REACTIONS = Object.freeze({
   'app-grid-pile': ['app_grid_pile'],
   'app-grid-pile-recent': ['app_grid_pile'],
   'app-grid-pile-frequent': ['app_grid_pile'],
+  'launcher-screen': ['launcher_screen'],
+  'launcher-screen-on-super': ['launcher_screen'],
+  'launcher-screen-recent': ['launcher_screen'],
+  'launcher-screen-frequent': ['launcher_screen'],
+  'launcher-screen-columns': ['launcher_screen'],
+  'launcher-screen-icon-size': ['launcher_screen'],
+  'launcher-screen-groups': ['launcher_screen'],
   'apps-icon-front': ['layout', 'animate_refresh'],
   'calendar-icon': ['pin_widget_apps', 'layout', 'animate_refresh'],
   'clock-icon': ['pin_widget_apps', 'layout', 'animate_refresh'],
@@ -394,8 +404,13 @@ export default class HyperdockExt extends Extension {
     this._lastServicesUpdate = 0;
     this._onCheckServices();
 
+    // the one holder of when apps were first seen, for the pile and the launcher screen
+    this.firstSeen = createFirstSeenHolder();
     this.appGridPile = new AppGridPile(this);
     this.appGridPile.setup();
+
+    this.launcherScreen = new LauncherScreen(this);
+    this.launcherScreen.setup();
 
     this.windowFeedback = new WindowFeedback(this);
     this.windowFeedback.enable();
@@ -465,6 +480,9 @@ export default class HyperdockExt extends Extension {
     this.appSpread?.destroy();
     this.appSpread = null;
 
+    this.launcherScreen?.destroy();
+    this.launcherScreen = null;
+
     this.destroyDocks();
     this.docks = [];
 
@@ -476,6 +494,7 @@ export default class HyperdockExt extends Extension {
 
     this.appGridPile?.destroy();
     this.appGridPile = null;
+    this.firstSeen = null;
 
     this.services.disable();
     this.services = null;
@@ -812,6 +831,7 @@ export default class HyperdockExt extends Extension {
       },
       recent_apps: () => this.services?.setupRecentsStack(),
       app_grid_pile: () => this.appGridPile?.setup(),
+      launcher_screen: () => this.launcherScreen?.setup(),
       keyboard_focus: () => {
         this.docks?.forEach((dock) => dock._updateKeyboardFocus());
       },
@@ -1072,6 +1092,14 @@ export default class HyperdockExt extends Extension {
     this._settings.set_strv('recent-apps', []);
     this.services?.refreshRecentsStack();
     this.appGridPile?.scheduleRefresh();
+  }
+
+  // The dock's apps icon opens the app grid through here: the launcher screen
+  // when it is on, else the Shell's own. True when the launcher screen took it.
+  showApps(monitorIndex) {
+    if (this.launcherScreen?.routeApps(monitorIndex)) return true;
+    Compat.showOverviewApps(Main.overview);
+    return false;
   }
 
   _removeEvents() {

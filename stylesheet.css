@@ -58,3 +58,121 @@
   border: 1px solid rgba(0, 0, 0, 0.25);
   border-radius: 12px;
 }
+
+/* launcher screen (launcherView.js): translucent rounded surfaces like the dock
+   plate; `.light` follows the system's light colour scheme */
+.d2da-launcher {
+  background-color: rgba(12, 12, 16, 0.62);
+}
+
+.d2da-launcher.light {
+  background-color: rgba(238, 238, 244, 0.66);
+}
+
+.d2da-launcher-search {
+  min-width: 360px;
+  height: 22px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  color: #fff;
+  caret-color: #fff;
+  background-color: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  font-size: 13pt;
+}
+
+.d2da-launcher-search:focus {
+  background-color: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow: none;
+}
+
+/* the blocks fade out at the scroll view's edges instead of being cut */
+.d2da-launcher-scroll {
+  -st-vfade-offset: 36px;
+}
+
+.d2da-launcher-search StIcon {
+  color: rgba(255, 255, 255, 0.75);
+  icon-size: 18px;
+  margin-right: 8px;
+}
+
+.d2da-launcher-search .hint-text {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.d2da-launcher.light .d2da-launcher-search {
+  color: #1c1c20;
+  caret-color: #1c1c20;
+  background-color: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(0, 0, 0, 0.14);
+}
+
+.d2da-launcher.light .d2da-launcher-search:focus {
+  background-color: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(0, 0, 0, 0.3);
+  box-shadow: none;
+}
+
+.d2da-launcher.light .d2da-launcher-search StIcon {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.d2da-launcher.light .d2da-launcher-search .hint-text {
+  color: rgba(0, 0, 0, 0.5);
+}
+
+.d2da-launcher-block {
+  border-radius: 24px;
+  background-color: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.d2da-launcher.light .d2da-launcher-block {
+  background-color: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.d2da-launcher-header {
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 13pt;
+  font-weight: bold;
+}
+
+.d2da-launcher.light .d2da-launcher-header {
+  color: rgba(20, 20, 26, 0.9);
+}
+
+.d2da-launcher-tile {
+  border-radius: 16px;
+  border: 1px solid transparent;
+}
+
+.d2da-launcher-tile:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.d2da-launcher-tile:selected {
+  background-color: rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+.d2da-launcher.light .d2da-launcher-tile:hover {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+
+.d2da-launcher.light .d2da-launcher-tile:selected {
+  background-color: rgba(0, 0, 0, 0.1);
+  border: 1px solid rgba(0, 0, 0, 0.3);
+}
+
+.d2da-launcher-label {
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 10pt;
+  text-align: center;
+}
+
+.d2da-launcher.light .d2da-launcher-label {
+  color: rgba(20, 20, 26, 0.9);
+}

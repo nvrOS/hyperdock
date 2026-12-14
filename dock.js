@@ -1094,6 +1094,7 @@ export let Dock = GObject.registerClass(
         (_actor, evt) => this._onShowAppsPress(showAppsIcon, evt),
         'enter-event',
         () => {
+          if (this.extension.launcherScreen?.isOpen) return;
           showAppsIcon.showLabel();
         },
         'leave-event',
@@ -1125,8 +1126,11 @@ export let Dock = GObject.registerClass(
         }
         return Clutter.EVENT_STOP;
       }
-      Compat.showOverviewApps(Main.overview);
-      return Clutter.EVENT_PROPAGATE;
+      // the screen took the click: the Shell's own apps button must not also
+      // toggle the Overview under it
+      return this.extension.showApps(this._monitorIndex)
+        ? Clutter.EVENT_STOP
+        : Clutter.EVENT_PROPAGATE;
     }
 
     // One-time per-icon setup: hover/label wrappers, appwell hooks, destroy
@@ -1156,7 +1160,11 @@ export let Dock = GObject.registerClass(
       if (c._showLabel || !c.showLabel) return;
       c._showLabel = c.showLabel;
       c.showLabel = () => {
-        if (this.extension.hide_labels) {
+        // not over the launcher screen the icon has just opened: the pointer still
+        // rests on it and each hover event would show "Show Apps" again
+        const coveredByScreen =
+          this.extension.launcherScreen?.isOpen && c === Compat.getDashShowAppsIcon(this.dash);
+        if (this.extension.hide_labels || coveredByScreen) {
           return;
         }
         if (c._label) {
@@ -1195,7 +1203,7 @@ export let Dock = GObject.registerClass(
       try {
         let target = (this.animated && this._hoveredIcon) ? this._hoveredIcon : c;
         if (showAppsIcon && target === showAppsIcon) {
-          Compat.showOverviewApps(Main.overview);
+          this.extension.showApps(this._monitorIndex);
           return;
         }
         if (target._onClick) {

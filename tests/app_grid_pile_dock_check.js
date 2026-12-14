@@ -3,12 +3,11 @@
 // dock: snap `pkg_app` ids, reverse-DNS ids, user launchers next to system ones.
 // Exits 1 on failure.
 import { assert, createSuite } from './mini_test.js';
-import { appKeys, dockKeys, meets } from '../appGridPileDock.js';
+import { appKeys, dockKeys, groupSameApps, sameApp } from '../appGridPileDock.js';
 
 const { test, run } = createSuite();
 
-const same = (a, b) => meets(appKeys(b.id, b.wmClass), new Set(appKeys(a.id, a.wmClass))) &&
-  meets(appKeys(a.id, a.wmClass), new Set(appKeys(b.id, b.wmClass)));
+const same = (a, b) => sameApp(appKeys(a.id, a.wmClass), appKeys(b.id, b.wmClass));
 
 test('snap and flatpak "package_app" ids match the plain id', () => {
   assert.ok(same({ id: 'firefox_firefox.desktop' }, { id: 'firefox.desktop' }));
@@ -62,11 +61,51 @@ test('different apps do not match', () => {
   assert.ok(!same({ id: 'vlc_vlc.desktop' }, { id: 'vlc-record.desktop' }));
 });
 
-test('empty and missing ids have no keys; dockKeys unions all entries', () => {
+test('a distinct editor.desktop is not the dock\'s org.acme.Editor when their window classes differ', () => {
+  const acme = { id: 'org.acme.Editor.desktop', wmClass: 'AcmeEditor' };
+  assert.ok(!same(acme, { id: 'editor.desktop', wmClass: 'plain-editor' }));
+  assert.ok(!same({ id: 'editor.desktop', wmClass: 'plain-editor' }, acme), 'either way round');
+  // nothing declared to tell them apart: the short name still joins (vlc.desktop, firefox.desktop)
+  assert.ok(same(acme, { id: 'editor.desktop' }));
+  assert.ok(same({ id: 'org.mozilla.firefox.desktop', wmClass: 'firefox' }, { id: 'firefox.desktop', wmClass: 'Firefox' }));
+});
+
+test('empty and missing ids have no keys; dockKeys lists the keys of each entry', () => {
   assert.deepEqual(appKeys(''), []);
   assert.deepEqual(appKeys(null), []);
-  const keys = dockKeys([{ id: 'org.mozilla.firefox.desktop' }, { id: 'y_y.desktop', wmClass: 'Z' }]);
-  for (const key of ['a:firefox', 'i:y', 'w:z', 'i:y_y']) assert.ok(keys.has(key), key);
+  const keys = dockKeys([{ id: 'org.mozilla.firefox.desktop' }, { id: 'y_y.desktop', wmClass: 'Z' }, { id: '' }]);
+  assert.equal(keys.length, 2, 'an entry without an id has no keys');
+  for (const key of ['a:firefox']) assert.ok(keys[0].includes(key), key);
+  for (const key of ['i:y', 'w:z', 'i:y_y']) assert.ok(keys[1].includes(key), key);
+});
+
+test('groupSameApps closes the match: a launcher that meets only another launcher of the app is that app', () => {
+  // dock: the native id; the snap id meets it; the custom launcher meets only the snap (its window class)
+  const native = appKeys('telegram-desktop.desktop');
+  const snap = appKeys('telegram-desktop_telegram-desktop.desktop', 'telegram-desktop_telegram-desktop');
+  const custom = appKeys('my-telegram.desktop', 'telegram-desktop_telegram-desktop');
+  assert.ok(!sameApp(native, custom), 'no direct match');
+  const unrelated = appKeys('org.gnome.Nautilus.desktop');
+  for (const order of [[native, snap, custom, unrelated], [custom, snap, native, unrelated], [custom, unrelated, native, snap]]) {
+    const groups = groupSameApps(order);
+    const at = (keys) => groups[order.indexOf(keys)];
+    assert.equal(at(custom), at(native));
+    assert.equal(at(snap), at(native));
+    assert.ok(at(unrelated) !== at(native), "unrelated stays apart");
+  }
+});
+
+test('two reverse-DNS apps with one program name stay apart through a plain launcher of that name', () => {
+  const apps = [
+    appKeys('org.gnome.Calculator.desktop'),
+    appKeys('org.example.Calculator.desktop'),
+    appKeys('calculator.desktop'),
+  ];
+  for (const order of [[0, 1, 2], [2, 0, 1], [1, 2, 0]]) {
+    const g = groupSameApps(order.map((n) => apps[n]));
+    const of = (n) => g[order.indexOf(n)];
+    assert.ok(of(0) !== of(1), `the two reverse-DNS apps are one group (order ${order})`);
+  }
 });
 
 run();

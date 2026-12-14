@@ -54,7 +54,7 @@ printf '[Desktop Entry]\nType=Application\nName=Old Install\nExec=true\nIcon=%s\
 	"$DATA/icons-fixture/editor.svg" >"$DATA/applications/d2da-pile-oldapp.desktop"
 
 # usage scores: the given ids, first = most used, scored so the Shell ranks them in that order
-python3 - "$DATA/gnome-shell/application_state" "${D2DA_PILE_USAGE:-}" <<'PY'
+USAGE_COUNT=$(python3 - "$DATA/gnome-shell/application_state" "${D2DA_PILE_USAGE:-}" <<'PY'
 import os, re, sys, time
 target, given = sys.argv[1], [i for i in sys.argv[2].split(',') if i]
 if not given:
@@ -70,10 +70,12 @@ rows = ''.join(
     for n, app in enumerate(given)
 )
 open(target, 'w').write('<?xml version="1.0"?>\n<application-state>\n  <context id="">\n%s  </context>\n</application-state>\n' % rows)
+print(len(given))
 PY
+)
 
 nested_shell_start "$LOG" \
-	D2DA_PILE_FAVORITES="${D2DA_PILE_FAVORITES:-}" \
+	D2DA_PILE_FAVORITES="${D2DA_PILE_FAVORITES:-}" D2DA_PILE_USAGE_COUNT="$USAGE_COUNT" \
 	D2DA_PILE_APPS_DIR="$DATA/applications" D2DA_PILE_NEW_ICON="$DATA/icons-fixture/calc.svg" \
 	D2DA_PROBE=1 D2DA_PROBE_SCENARIO=appgrid D2DA_PROBE_SHOTS="$OUT/shots" \
 	GSETTINGS_BACKEND=memory

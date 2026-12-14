@@ -6,7 +6,9 @@
 // list do not agree on the id: the Shell's most used list has `firefox.desktop`
 // where a user launcher says `org.mozilla.firefox.desktop` or a snap says
 // `firefox_firefox.desktop`. appGridPile.js passes in the ids; the comparison is
-// by the keys below, so any shared key means "the same app".
+// by the keys below (sameApp), and groupSameApps() closes that over a whole list
+// so a launcher that only matches another launcher of the dock's app is the same
+// app too.
 
 // the last part of a reverse-DNS id says nothing about the app in these
 const GENERIC_LAST = new Set([
@@ -37,8 +39,9 @@ function snapApp(base) {
 //   `a:` only on a reverse-DNS id: its program name (`org.videolan.VLC` -> vlc).
 // A program name is weaker evidence than an identity: `org.gnome.Calculator`
 // and `org.example.Calculator` are two apps. So it only joins a reverse-DNS id
-// to an id that is not one (see meets()), never to another program name or a
-// window class.
+// to an id that is not one (see sameApp()), never to another program name or a
+// window class, and never when both launchers declare window classes and share
+// none: two different programs that merely have the same name.
 // -> string[], never empty for a non-empty id
 export function appKeys(id, wmClass = '') {
   const base = String(id ?? '')
@@ -57,22 +60,102 @@ export function appKeys(id, wmClass = '') {
   return [...keys];
 }
 
-// Is an app with these keys the same as one of the apps whose keys are in `taken`?
-export function meets(keys, taken) {
-  return keys.some((key) => {
-    const name = key.slice(2);
-    if (key.startsWith('a:')) return taken.has(`i:${name}`);
-    if (taken.has(key) || taken.has(`${key.startsWith('i:') ? 'w' : 'i'}:${name}`)) return true;
-    // an id against a program name
-    return key.startsWith('i:') && taken.has(`a:${name}`);
-  });
+const nameOf = (key) => key.slice(2);
+const keyedBy = (keys, prefix) => keys.filter((key) => key.startsWith(prefix));
+
+// A shared identity or window class, or an identity and a window class of one name.
+function sharesName(a, b) {
+  const names = new Set(a.filter((key) => !key.startsWith('a:')).map(nameOf));
+  return b.some((key) => !key.startsWith('a:') && names.has(nameOf(key)));
 }
 
-// The keys of the apps the dock shows. entries: [{id, wmClass?}]
+// A program name against an identity: weak, see appKeys().
+function aliasJoins(a, b) {
+  const ids = new Set(keyedBy(b, 'i:').map(nameOf));
+  return keyedBy(a, 'a:').some((key) => ids.has(nameOf(key)));
+}
+
+// Both declare a window class and no class is shared.
+function classesDisagree(a, b) {
+  const wa = keyedBy(a, 'w:');
+  const wb = keyedBy(b, 'w:');
+  return wa.length > 0 && wb.length > 0 && !wa.some((key) => wb.includes(key));
+}
+
+// Are two apps, given by their appKeys(), one app?
+export function sameApp(a, b) {
+  if (sharesName(a, b)) return true;
+  return (aliasJoins(a, b) || aliasJoins(b, a)) && !classesDisagree(a, b);
+}
+
+// The keys of each app the dock shows. entries: [{id, wmClass?}] -> string[][]
 export function dockKeys(entries) {
-  const keys = new Set();
-  for (const { id, wmClass } of entries) {
-    for (const key of appKeys(id, wmClass)) keys.add(key);
+  return entries.map(({ id, wmClass }) => appKeys(id, wmClass)).filter((keys) => keys.length);
+}
+
+// apps that share a name, by name: only these can be one app
+function indexByName(apps) {
+  const byName = new Map();
+  apps.forEach((keys, i) => {
+    for (const name of new Set(keys.map(nameOf))) {
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push(i);
+    }
+  });
+  return byName;
+}
+
+// Union-find over `apps`. Each set remembers the identities of its reverse-DNS
+// members, so a weak program-name alias never joins two sets that each hold a
+// reverse-DNS app with different identities: `org.gnome.Calculator` and
+// `org.example.Calculator` both alias a plain `calculator.desktop` and are still two apps.
+function makeUnion(apps) {
+  const parent = apps.map((_, i) => i);
+  const owned = apps.map((keys) =>
+    keys.some((key) => key.startsWith('a:')) ? new Set(keyedBy(keys, 'i:')) : new Set()
+  );
+  const find = (i) => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const merge = (x, y) => {
+    const rx = find(x);
+    const ry = find(y);
+    parent[rx] = ry;
+    owned[ry] = new Set([...owned[rx], ...owned[ry]]);
+  };
+  const clashes = (x, y) => {
+    const a = owned[find(x)];
+    const b = owned[find(y)];
+    return a.size > 0 && b.size > 0 && ![...a].some((id) => b.has(id));
+  };
+  return { find, merge, clashes };
+}
+
+// every pair inside one name's members that `joins` says are one app and are not yet joined
+function joinPairs(members, find, merge, joins) {
+  for (let x = 1; x < members.length; x++) {
+    for (let y = 0; y < x; y++) {
+      if (find(members[x]) !== find(members[y]) && joins(members[x], members[y])) merge(members[x], members[y]);
+    }
   }
-  return keys;
+}
+
+// Which of these apps are one app. apps: string[][] (appKeys of each) -> number[],
+// the same number for apps that are one app and a different one otherwise. The
+// closure matters: with the dock's `telegram-desktop.desktop`, the snap id
+// `telegram-desktop_telegram-desktop.desktop` and a custom launcher that has only
+// the snap's window class, the custom one matches the snap, not the dock's entry;
+// it is still the dock's app, whichever of the three comes first in a list.
+export function groupSameApps(apps) {
+  const { find, merge, clashes } = makeUnion(apps);
+  const byName = indexByName(apps);
+  const passes = [
+    (x, y) => sharesName(apps[x], apps[y]),
+    (x, y) => sameApp(apps[x], apps[y]) && !clashes(x, y),
+  ];
+  for (const joins of passes) {
+    for (const members of byName.values()) joinPairs(members, find, merge, joins);
+  }
+  return apps.map((_, i) => find(i));
 }

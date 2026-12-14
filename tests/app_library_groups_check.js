@@ -6,11 +6,11 @@ import {
   DEFAULT_ORDER,
   GROUPS,
   buildGroups,
-  isHelperId,
   isWebAppId,
   normalizeOrder,
   typeGroupOf,
 } from '../appLibraryGroups.js';
+import { isHelperId } from '../appHelperId.js';
 
 const { test, run } = createSuite();
 
