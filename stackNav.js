@@ -9,13 +9,13 @@
 // This module keeps that stack of levels and decides what is "current", and
 // holds the small pure rules around it: what makes an item a folder, the
 // badge text of a count and which key presses go back. It never touches the
-// file system (the deleted-folder check is a predicate the caller supplies) and
-// has no `gi://` imports, so tests/stack_nav_check.js runs it under plain
-// `gjs -m`. StackPanel rebuilds its items for `current()`.
+// file system and has no `gi://` imports, so tests/stack_nav_check.js runs it
+// under plain `gjs -m`. StackPanel rebuilds its items for `current()`.
 //
 // A nav is an immutable `{ stack: [{ path, title }] }`, the root first and never
-// empty (a root that is no absolute path has no nav: `createNav` gives null). Every function returns the very same object when nothing changes, so
-// callers can test `next === nav` to know that.
+// empty (a root that is no absolute path has no nav: `createNav` gives null).
+// Every function returns the very same object when nothing changes, so callers
+// can test `next === nav` to know that.
 
 const freeze = (stack) => Object.freeze({ stack: Object.freeze(stack) });
 
@@ -44,10 +44,10 @@ function levelOf(entry) {
   return Object.freeze({ path, title });
 }
 
-// Whether a stack item is a folder the Grid walks into: GIO's directory
-// content type or the model's `isDir` flag.
+// Whether a stack item is a folder the Grid walks into: it has GIO's directory
+// content type (a symlink to a folder has it too: listings follow links).
 export function isFolder(item) {
-  return item?.isDir === true || item?.type === 'inode/directory';
+  return item?.type === 'inode/directory';
 }
 
 // The nav of a stack whose folder is `root` ({ path, title? }). A stack that
@@ -86,15 +86,12 @@ export function back(nav) {
   return isRoot(nav) ? nav : freeze(nav.stack.slice(0, -1));
 }
 
-// The nav with every level cut off from the first one whose folder is gone:
-// `exists(path)` is asked for each level below the root, from the top down, and
-// the first `false` takes that level and all below it. The root is never cut
-// (when the stack's own folder is gone the stack itself handles that).
-export function survive(nav, exists) {
-  for (let i = 1; i < nav.stack.length; i++) {
-    if (!exists(nav.stack[i].path)) return freeze(nav.stack.slice(0, i));
-  }
-  return nav;
+// The file explorer command that opens a folder itself. The setting's default
+// is `nautilus --select`, which shows a path inside its parent with the path
+// selected: right for a file, not for "Open in Files" of the folder a dropdown
+// is showing.
+export function openFolderExplorer(fileExplorer) {
+  return fileExplorer.replace(/\s+--select(?=\s|$)/, '');
 }
 
 // The biggest count the badge writes out; one more is "99+". The folder peek
@@ -111,9 +108,9 @@ export function countLabel(count) {
 
 // Whether a key press leaves the current folder level: Backspace (Finder's
 // back in a column view) and Alt+Left (browser style). `press` is the object
-// StackPanel builds (key, ctrl, shift, alt, super). Ctrl+Backspace is Move to Trash and every other
-// modifier belongs to the Shell (layout and workspace switching), so only the
-// two exact combinations count.
+// StackPanel builds (key, ctrl, shift, alt, super). Ctrl+Backspace is left
+// free for a file action and every other modifier belongs to the Shell (layout
+// and workspace switching), so only the two exact combinations count.
 export function isBackPress(press) {
   if (!press || press.ctrl || press.shift || press.super) return false;
   if (press.key === 'BackSpace') return !press.alt;

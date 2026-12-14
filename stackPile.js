@@ -16,14 +16,20 @@ import GLib from 'gi://GLib';
 // drawn once at a size that stays sharp when the dock magnifies the icon
 const PICTURE_SIZE = 256;
 
+// The command that draws one pile picture of `pictureSize` px: it reads the
+// layers as JSON on stdin and writes a PNG to stdout (apps/stack-pile.js).
+export function pileCommand(extensionPath, pictureSize) {
+  return [
+    GLib.find_program_in_path('gjs') ?? '/usr/bin/gjs',
+    '-m',
+    GLib.build_filenamev([extensionPath, 'apps', 'stack-pile.js']),
+    `${pictureSize}`,
+  ];
+}
+
 export class StackPile {
   constructor(extensionPath, onChanged, pictureSize = PICTURE_SIZE) {
-    this._argv = [
-      GLib.find_program_in_path('gjs') ?? '/usr/bin/gjs',
-      '-m',
-      GLib.build_filenamev([extensionPath, 'apps', 'stack-pile.js']),
-      `${pictureSize}`,
-    ];
+    this._argv = pileCommand(extensionPath, pictureSize);
     this._onChanged = onChanged;
     this._cancellable = new Gio.Cancellable();
     this._proc = null;

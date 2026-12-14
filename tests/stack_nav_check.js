@@ -15,7 +15,7 @@ import {
   isFolder,
   isRoot,
   normalizePath,
-  survive,
+  openFolderExplorer,
 } from '../stackNav.js';
 
 const { check, finish } = createChecker();
@@ -42,11 +42,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ---- isFolder -------------------------------------------------------------------
 {
-  check(isFolder({ isDir: true }), 'isDir marks a folder');
   check(isFolder({ type: 'inode/directory' }), 'the directory content type marks a folder');
   check(!isFolder({ type: 'image/png' }), 'a picture is not a folder');
   check(!isFolder({}) && !isFolder(null) && !isFolder(undefined), 'nothing is not a folder');
-  check(!isFolder({ isDir: false, type: 'text/plain' }), 'a plain file is not a folder');
+  check(!isFolder({ type: 'text/plain' }), 'a plain file is not a folder');
 }
 
 // ---- createNav, current, root ----------------------------------------------------
@@ -115,22 +114,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check(current(twice).path === '/r/a', 'entering after back builds on the level that was reached');
 }
 
-// ---- survive: a folder that is gone -----------------------------------------------------------
+// ---- openFolderExplorer ---------------------------------------------------------------
 {
-  const root = createNav({ path: '/r', title: 'R' });
-  const deep = enter(enter(enter(root, { path: '/r/a' }), { path: '/r/a/b' }), { path: '/r/a/b/c' });
-  const gone = (...paths) => (path) => !paths.includes(path);
-  check(survive(deep, () => true) === deep, 'when every folder exists nothing changes');
-  check(current(survive(deep, gone('/r/a/b/c'))).path === '/r/a/b', 'a deleted current folder leaves to its parent');
-  check(current(survive(deep, gone('/r/a/b', '/r/a/b/c'))).path === '/r/a', 'a deleted parent takes the levels under it');
-  check(current(survive(deep, gone('/r/a/b'))).path === '/r/a', 'a gone middle level cuts everything below it');
-  check(isRoot(survive(deep, gone('/r/a'))), 'a deleted first level leaves to the root');
-  check(isRoot(survive(deep, () => false)), 'with nothing existing the nav is at the root, never empty');
-  check(depth(deep) === 3, 'survive does not change the old nav');
-  check(isRoot(survive(root, () => false)), 'the root itself stays even if it is gone (the stack handles that)');
-  const checked = [];
-  survive(deep, (path) => (checked.push(path), true));
-  check(same(checked, ['/r/a', '/r/a/b', '/r/a/b/c']), 'levels are asked from the root down, the root is not asked');
+  check(openFolderExplorer('nautilus --select') === 'nautilus', 'the default explorer opens the folder, not its parent with the folder selected');
+  check(openFolderExplorer('dolphin --select') === 'dolphin', 'the same for another explorer with --select');
+  check(openFolderExplorer('thunar') === 'thunar', 'an explorer without --select is left alone');
+  check(openFolderExplorer('nautilus --new-window --select') === 'nautilus --new-window', 'other options stay');
+  check(openFolderExplorer('files --selection') === 'files --selection', 'an option that only starts with --select is not touched');
 }
 
 // ---- countLabel: the badge of a folder cell ------------------------------------------------------
@@ -150,7 +140,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check(isBackPress(press('Left', { alt: true })), 'Alt+Left goes back');
   check(isBackPress(press('KP_Left', { alt: true })), 'Alt+keypad Left goes back');
   check(!isBackPress(press('Left')), 'plain Left moves the selection, it does not go back');
-  check(!isBackPress(press('BackSpace', { ctrl: true })), 'Ctrl+Backspace is Move to Trash, not back');
+  check(!isBackPress(press('BackSpace', { ctrl: true })), 'Ctrl+Backspace is not back');
   check(!isBackPress(press('BackSpace', { shift: true })), 'Shift+Backspace is not back');
   check(!isBackPress(press('BackSpace', { alt: true })), 'Alt+Backspace is not back');
   check(!isBackPress(press('BackSpace', { super: true })), 'Super+Backspace belongs to the Shell');

@@ -67,12 +67,12 @@ const files = (n) => Array.from({ length: n }, (_, i) => ({ name: `f${i}` }));
     { name: 'a.txt', path: '/r/a.txt', type: 'text/plain' },
     { name: 'Invoices', path: '/r/Invoices', type: 'inode/directory' },
     { name: 'b.png', path: '/r/b.png', type: 'image/png' },
-    { name: 'Photos', path: '/r/Photos', isDir: true },
+    { name: 'Photos', path: '/r/Photos', type: 'inode/directory' },
   ];
   const { cells } = layoutGrid([batch(items)], 2);
   const at = (n) => folderAt(cells, items, cells[n].x + 4, cells[n].y + 4);
   check(at(1)?.item.path === '/r/Invoices' && at(1).number === 1, 'a cell of a folder gives the folder and its number');
-  check(at(3)?.item.path === '/r/Photos', 'the isDir flag counts too');
+  check(at(3)?.item.path === '/r/Photos', 'a second folder is found the same way');
   check(at(0) === null && at(2) === null, 'a file is not a folder');
   check(folderAt(cells, items, 5000, 5000) === null, 'background is not a folder');
   check(folderAt(cells, items.slice(0, 1), cells[1].x + 4, cells[1].y + 4) === null, 'a cell without an item is not a folder');

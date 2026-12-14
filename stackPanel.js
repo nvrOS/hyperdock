@@ -24,6 +24,12 @@ import { trySpawnCommandLine } from './utils.js';
 import { StackContent } from './stackContent.js';
 import { PANEL, cellName } from './stackLayout.js';
 import { fillThumbnail, stackIconFor } from './stackThumbs.js';
+import { StackBand } from './stackBand.js';
+import { listFolder } from './stackFolder.js';
+import { FolderPeeker } from './stackFolderPeek.js';
+import { FolderPiles } from './stackFolderPile.js';
+import { ENTERED, StackNavigator, UNREADABLE } from './stackNavigator.js';
+import { countLabel, isBackPress, isFolder, openFolderExplorer } from './stackNav.js';
 import {
   STACK_DISPLAYS,
   STACK_DISPLAY_LABELS,
@@ -189,6 +195,7 @@ export function setupStackItem(dock, item, stack) {
 
 const LIST_ROW_STYLE = 'border-radius: 8px; padding: 4px 8px;';
 const HOVER = 'background-color: rgba(255,255,255,0.16);';
+const SELECTED = 'background-color: rgba(100,150,255,0.38);';
 
 // popover geometry, logical px
 const PANEL_RADIUS = 16;
@@ -207,6 +214,8 @@ const FLAT_RIM = 0.5;
 const OPEN_MS = 220;
 const CLOSE_MS = 160;
 const START_SCALE = 0.2;
+// the header's side slots: the back button's, and the empty one that keeps the title centred
+const BACK_SLOT = 36;
 
 // Whether a button press whose source actor is `source` lands outside the
 // popover (and so closes the panel).
@@ -259,10 +268,21 @@ export const StackPanel = GObject.registerClass(
         return Clutter.EVENT_STOP;
       });
       this.connect('key-press-event', (actor, evt) => {
-        if (evt.get_key_symbol() === Clutter.KEY_Escape) {
+        const state = evt.get_state();
+        const press = {
+          key: Clutter.keyval_name(evt.get_key_symbol()),
+          ctrl: !!(state & Clutter.ModifierType.CONTROL_MASK),
+          shift: !!(state & Clutter.ModifierType.SHIFT_MASK),
+          alt: !!(state & Clutter.ModifierType.MOD1_MASK),
+          super: !!(state & Clutter.ModifierType.SUPER_MASK),
+        };
+        // Escape ends a rubber band first, the dropdown only when none is drawn
+        if (this._band?.handleKey(press)) return Clutter.EVENT_STOP;
+        if (press.key === 'Escape') {
           this.close();
           return Clutter.EVENT_STOP;
         }
+        if (isBackPress(press) && this._goBack()) return Clutter.EVENT_STOP;
         return Clutter.EVENT_PROPAGATE;
       });
     }
@@ -279,33 +299,119 @@ export const StackPanel = GObject.registerClass(
         style: 'padding: 10px;',
       });
       this._popover.add_child(this._panel);
-      this._panel.add_child(
-        new St.Label({
-          text: stack.title,
-          style: 'font-weight: bold; color: white; padding: 2px 8px 8px 8px;',
-          x_align: Clutter.ActorAlign.CENTER,
-        })
-      );
+      this._stack = stack;
+      this._view = view;
+      // a Grid of a folder walks into its sub-folders; Recents has no folder
+      // (nor a relative path to walk from) and the List has no levels
+      if (view === 'grid' && stack.path?.startsWith('/')) {
+        this._navigator = new StackNavigator({
+          root: { path: stack.path, title: stack.title, files },
+          listLevel: (path, cancellable) => {
+            // the dock is gone once the panel closed; the listing is cancelled then
+            const extension = this.dock.extension;
+            return listFolder(path, {
+              sort: stack.sort,
+              cancellable,
+              iconOf: (names) => extension.lookup_icon_from_names(names),
+            });
+          },
+        });
+        this._peeker = new FolderPeeker();
+        this._piles = new FolderPiles(this.dock.extension.path);
+      }
+      this._panel.add_child(this._buildHeader(stack.title));
       this._thumbs = this.dock.extension.services?.thumbnails ?? null;
-      let groups = groupItems(files, stack.group ?? 'none', { sort: stack.sort });
-      this._scroll = this._buildScroll(groups, view);
+      this._scroll = this._buildScroll(this._groupsOf(files), view);
       this._panel.add_child(this._scroll);
-      if (stack.path) this._panel.add_child(this._openButton(stack));
+      this._emptyNote = new St.Label({
+        name: 'd2daStackEmpty',
+        text: 'Empty folder',
+        style: 'color: rgba(255,255,255,0.62); padding: 28px 56px;',
+        x_align: Clutter.ActorAlign.CENTER,
+        visible: false,
+      });
+      this._panel.add_child(this._emptyNote);
+      if (stack.path) this._panel.add_child(this._openButton());
+    }
+
+    _groupsOf(files) {
+      return groupItems(files, this._stack.group ?? 'none', { sort: this._stack.sort });
+    }
+
+    // The title, centred, between two slots of one width: the back button
+    // (shown while the Grid is inside a sub-folder) and an empty one, so the
+    // title never moves when the button comes and goes.
+    _buildHeader(title) {
+      const slot = BACK_SLOT * this._scale;
+      this._header = new St.BoxLayout({ x_expand: true, x_align: Clutter.ActorAlign.FILL });
+      const backStyle = 'border-radius: 14px; padding: 3px;';
+      this._backButton = new St.Button({
+        name: 'd2daStackBack',
+        child: new St.Icon({ icon_name: 'go-previous-symbolic', icon_size: 16, style: 'color: white;' }),
+        style: backStyle,
+        track_hover: true,
+        accessible_name: 'Back',
+        x_align: Clutter.ActorAlign.CENTER,
+        y_align: Clutter.ActorAlign.CENTER,
+        visible: false,
+      });
+      this._backButton.connect('notify::hover', () => {
+        this._backButton.style = this._backButton.hover ? backStyle + HOVER : backStyle;
+      });
+      this._backButton.connect('clicked', () => this._goBack());
+      const left = new St.Bin({ width: slot, child: this._backButton });
+      this._title = new St.Label({
+        text: title,
+        style: 'font-weight: bold; color: white; padding: 2px 0 8px 0; max-width: 240px;',
+        x_align: Clutter.ActorAlign.CENTER,
+        x_expand: true,
+      });
+      this._header.add_child(left);
+      // a long folder name is cut at its end instead of pushing the popover wider
+      this._title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+      this._header.add_child(this._title);
+      this._header.add_child(new St.Widget({ width: slot }));
+      return this._header;
     }
 
     _buildScroll(groups, view) {
       let wa = Main.layoutManager.getWorkAreaForMonitor(this.dock._monitorIndex);
+      this._band?.destroy();
+      this._sel = { focus: -1, anchor: -1, selected: [] };
       this._content = new StackContent({
         groups,
         view,
         scale: this._scale,
         workAreaWidth: wa.width,
-        makeCell: (f, rect, inView) => (view === 'list' ? this._listRow(f, inView) : this._gridCell(f, inView)),
+        makeCell: (f, rect, inView) =>
+          view === 'list' ? this._listRow(f, inView) : this._gridCell(f, inView, rect.number),
       });
+      this._band =
+        view === 'grid'
+          ? new StackBand({
+              panel: this,
+              content: this._content,
+              selection: {
+                get: () => this._sel,
+                set: (sel) => {
+                  this._sel = sel;
+                  this._content.eachCell((cell) => this._paintCell(cell));
+                },
+              },
+            })
+          : null;
       return this._content.actor;
     }
 
-    _openButton(stack) {
+    // The sub-folder cell or row under a stage point (a drag over the open
+    // dropdown drops into it): `{ number, item }` with the item's `path` and
+    // `name`, or null for a file, the background or a point off the content.
+    folderAt(stageX, stageY) {
+      return this._content.folderAt(stageX, stageY);
+    }
+
+    // Opens the folder of the level the dropdown shows
+    _openButton() {
       let open = new St.Button({
         label: 'Open in Files',
         style_class: 'button',
@@ -313,9 +419,48 @@ export const StackPanel = GObject.registerClass(
         style: 'margin-top: 8px;',
       });
       open.connect('clicked', () =>
-        this._spawn(`${this._fileExplorer} ${GLib.shell_quote(stack.path)}`)
+        this._spawn(
+          `${openFolderExplorer(this._fileExplorer)} ${GLib.shell_quote(this._navigator?.path ?? this._stack.path)}`
+        )
       );
       return open;
+    }
+
+    // Walks into the sub-folder `item`: its files replace the level shown, the
+    // title becomes its name and the back button appears. A folder that cannot
+    // be listed (no permission) opens in the file manager as it did before.
+    async _enter(item) {
+      if (this._closed) return;
+      const outcome = await this._navigator.enter(item);
+      if (this._closed) return;
+      if (outcome === ENTERED) this._showLevel();
+      else if (outcome === UNREADABLE) this._open(item);
+    }
+
+    // One level up (Backspace, Alt+Left, the back button); false at the root.
+    _goBack() {
+      if (this._closed || !this._navigator?.back()) return false;
+      this._showLevel();
+      return true;
+    }
+
+    // Rebuilds the content for the navigator's current level and fits the
+    // popover around it again.
+    _showLevel() {
+      const nav = this._navigator;
+      this._title.text = nav.title;
+      this._backButton.visible = nav.canGoBack;
+      const old = this._scroll;
+      this._scroll = this._buildScroll(this._groupsOf(nav.files), this._view);
+      this._panel.insert_child_above(this._scroll, old);
+      // a folder with nothing in it says so instead of leaving a bare title
+      const empty = nav.files.length === 0;
+      this._scroll.visible = !empty;
+      this._emptyNote.visible = empty;
+      old.destroy();
+      // the popover's size follows its content: forget the one fixed for the last level
+      this._panel.set_size(-1, -1);
+      this._place();
     }
 
     _animateIn() {
@@ -453,9 +598,11 @@ export const StackPanel = GObject.registerClass(
       return bin;
     }
 
-    _gridCell(f, inView) {
+    _gridCell(f, inView, number) {
       let base = 'border-radius: 10px; padding: 4px;';
       let cell = new St.Button({ style: base, track_hover: true });
+      cell._number = number;
+      cell._base = base;
       let box = new St.BoxLayout({
         orientation: Clutter.Orientation.VERTICAL,
         x_expand: true,
@@ -463,7 +610,8 @@ export const StackPanel = GObject.registerClass(
       let thumb = this._thumb(f, PANEL.GRID_THUMB, inView);
       cell._promote = () => thumb._promote?.();
       thumb.x_align = Clutter.ActorAlign.CENTER;
-      box.add_child(thumb);
+      let walksIn = !!this._navigator && isFolder(f);
+      box.add_child(walksIn ? this._withFolderDecor(thumb, f) : thumb);
       // two short lines (stackLayout.cellName): a long name keeps its start
       // and its end; a line still too wide is cut at its end
       let label = new St.Label({
@@ -475,11 +623,63 @@ export const StackPanel = GObject.registerClass(
       label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
       box.add_child(label);
       cell.set_child(box);
-      cell.connect('clicked', () => this._open(f));
-      cell.connect('notify::hover', () => {
-        cell.style = cell.hover ? base + HOVER : base;
-      });
+      cell.connect('clicked', () => (walksIn ? this._enter(f) : this._open(f)));
+      cell.connect('notify::hover', () => this._paintCell(cell));
+      this._paintCell(cell);
       return cell;
+    }
+
+    // The cell's look: its own, the selection's and the pointer's.
+    _paintCell(cell) {
+      // a selected cell keeps the selection's colour under the pointer; while a
+      // band sweeps, the cell under it is not hover-highlighted
+      const selected = this._sel.selected.includes(cell._number);
+      const hovered = cell.hover && !this._band?.busy;
+      cell.style = cell._base + (selected ? SELECTED : hovered ? HOVER : '');
+    }
+
+    // The folder icon with the number of items inside in its corner and, once
+    // the folder has been looked into (stackFolderPeek.js), a pile of its
+    // newest items in place of the plain icon (stackFolderPile.js).
+    _withFolderDecor(thumb, folder) {
+      // the badge is pinned to the icon's bottom right corner: a fixed-size
+      // holder (no layout manager) with two align constraints
+      let size = PANEL.GRID_THUMB * this._scale;
+      let holder = new St.Widget({ width: size, height: size, x_align: Clutter.ActorAlign.CENTER });
+      holder.add_child(thumb);
+      let badge = new St.Label({
+        name: 'd2daStackCount',
+        style:
+          'color: white; font-size: 8pt; font-weight: bold; background-color: rgba(0,0,0,0.62); ' +
+          'border-radius: 9px; padding: 0 6px;',
+        visible: false,
+      });
+      badge.add_constraint(
+        new Clutter.AlignConstraint({ source: thumb, align_axis: Clutter.AlignAxis.X_AXIS, factor: 1 })
+      );
+      badge.add_constraint(
+        new Clutter.AlignConstraint({ source: thumb, align_axis: Clutter.AlignAxis.Y_AXIS, factor: 1 })
+      );
+      holder.add_child(badge);
+      // a destroyed cell withdraws what it asked for, so the queues never hold
+      // work for cells that are gone (scrolled far away, the level left)
+      let gone = false;
+      let withdrawPile = () => {};
+      const withdrawPeek = this._peeker.peek(folder.path, (peek) => {
+        if (gone || !peek) return;
+        badge.text = countLabel(peek.count);
+        badge.show();
+        withdrawPile = this._piles.request(folder.path, peek.newest, (gicon) => {
+          if (gone || !gicon) return;
+          thumb.set_child(new St.Icon({ gicon, icon_size: PANEL.GRID_THUMB, name: 'd2daStackPile' }));
+        });
+      });
+      holder.connect('destroy', () => {
+        gone = true;
+        withdrawPeek();
+        withdrawPile();
+      });
+      return holder;
     }
 
     _listRow(f, inView) {
@@ -532,6 +732,10 @@ export const StackPanel = GObject.registerClass(
     close() {
       if (this._closed) return;
       this._closed = true;
+      this._navigator?.destroy();
+      this._peeker?.destroy();
+      this._piles?.destroy();
+      this._band?.destroy();
       if (this.dock?._stackPanel === this) {
         this.dock._stackPanel = null;
         // the dock stayed up for the panel; let autohide decide again
