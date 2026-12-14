@@ -12,6 +12,7 @@ import {
   pileItems,
   pileLayout,
   pileLayers,
+  sortStackItems,
 } from '../stackModel.js';
 
 const { check, finish } = createChecker();
@@ -158,5 +159,13 @@ check(latest.isCurrent(first), 'a click is current while nothing newer started')
 const second = latest.start();
 check(!latest.isCurrent(first) && latest.isCurrent(second), 'a newer click makes the older one stale');
 check(!latest.isCurrent(0), 'no ticket is current before anything started');
+
+// ---- a new folder's place in a name-sorted stack -----------------------------
+const filled = Array.from({ length: 150 }, (_, i) => ({ name: `aa-fill-${String(i).padStart(3, '0')}.txt` }));
+const sortedByName = sortStackItems([...filled, { name: 'untitled folder' }], 'name');
+check(
+  sortedByName.findIndex((item) => item.name === 'untitled folder') === 150,
+  'by name "untitled folder" lands below a hundred and fifty earlier names, far past the first page'
+);
 
 finish();
