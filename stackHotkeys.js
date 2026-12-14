@@ -34,13 +34,36 @@ const MODIFIER_KEYS = new Set([
 ]);
 
 // GTK's rule: a layout that itself produces an ASCII letter (Dvorak, Colemak)
-// keeps its printed letter; only a layout without one (Cyrillic, Greek, ...)
-// falls back to the letter at that physical keycode.
+// keeps its printed letter; only a letter of a non-Latin script (Cyrillic, Greek,
+// ...) falls back to the letter at that physical keycode. Punctuation and every
+// other key stay as the layout reports them: on Dvorak keycode 52 is the
+// semicolon and on Bepo keycode 55 is the period, neither is Ctrl+Z or Ctrl+V.
 const isAsciiLetter = (key) => typeof key === 'string' && /^[A-Za-z]$/.test(key);
+
+// X keysym name prefixes of the scripts that have no Latin letters on a layout
+// (compared lower-case): Cyrillic_, Greek_, hebrew_, Arabic_, ...
+const NON_LATIN_PREFIXES = [
+  'cyrillic_', 'ukrainian_', 'serbian_', 'macedonia_', 'byelorussian_', 'greek_',
+  'hebrew_', 'arabic_', 'armenian_', 'georgian_', 'thai_', 'hangul', 'kana_',
+];
+// Unicode keysyms ('U0441') that some layouts report for letters without a name.
+const UNICODE_KEYSYM = /^U([0-9A-Fa-f]{4,6})$/;
+
+function isNonLatinLetter(key) {
+  const name = String(key).toLowerCase();
+  if (NON_LATIN_PREFIXES.some((prefix) => name.startsWith(prefix))) return true;
+  const match = UNICODE_KEYSYM.exec(String(key));
+  if (!match) return false;
+  const char = String.fromCodePoint(Number.parseInt(match[1], 16));
+  return /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char);
+}
 
 export function latinKey(keycode, key) {
   if (isAsciiLetter(key)) return key.toLowerCase();
-  return LETTER_KEYCODES.get(keycode) ?? String(key ?? '').toLowerCase();
+  const letter = LETTER_KEYCODES.get(keycode);
+  const noKey = key === undefined || key === null || key === '';
+  if (letter !== undefined && (noKey || isNonLatinLetter(key))) return letter;
+  return String(key ?? '').toLowerCase();
 }
 
 // ---- conditions -----------------------------------------------------------

@@ -23,6 +23,10 @@ import { GlassPlatter } from './effects/glass.js';
 import { trySpawnCommandLine } from './utils.js';
 import { StackContent } from './stackContent.js';
 import { PANEL, cellName } from './stackLayout.js';
+import { StackInteraction } from './stackInteraction.js';
+import { shapeFromLayout } from './stackInteractionRules.js';
+import { captionFor } from './stackCaption.js';
+import { StackContextMenu, menuKeyPress, stackContextFor } from './stackContextMenu.js';
 import { fillThumbnail, stackIconFor } from './stackThumbs.js';
 import {
   STACK_DISPLAYS,
@@ -188,7 +192,6 @@ export function setupStackItem(dock, item, stack) {
 }
 
 const LIST_ROW_STYLE = 'border-radius: 8px; padding: 4px 8px;';
-const HOVER = 'background-color: rgba(255,255,255,0.16);';
 
 // popover geometry, logical px
 const PANEL_RADIUS = 16;
@@ -214,6 +217,19 @@ export function pressClosesPanel(popover, source) {
   return !(source && popover.contains(source));
 }
 
+// the choices of each option the context menu's Sort by / Group by / View as
+// persist, in the order of their int settings
+const OPTION_CHOICES = { sort: STACK_SORTS, group: STACK_GROUPS, view: STACK_VIEWS };
+
+// Whether `source`, an actor inside the popover, is the empty background:
+// neither a cell nor any other button (Open in Files has its own meaning).
+function isBackground(source) {
+  for (let actor = source; actor; actor = actor.get_parent()) {
+    if (actor._number !== undefined || actor instanceof St.Button) return false;
+  }
+  return true;
+}
+
 // A full-monitor transparent backdrop (a click outside closes, as in macOS)
 // holding the popover beside the dock. `files` are the stack's items in its
 // own order; they are listed in batches (Today, Yesterday, ... or by kind)
@@ -236,6 +252,7 @@ export const StackPanel = GObject.registerClass(
       this._scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
       this._connectBackdrop();
       this._buildPopover(stack, files, view);
+      this._buildInteraction(stack);
 
       Main.uiGroup.add_child(this);
       this._place();
@@ -252,19 +269,20 @@ export const StackPanel = GObject.registerClass(
     // made every file in the panel unclickable.
     _connectBackdrop() {
       this.connect('button-press-event', (actor, evt) => {
-        if (!pressClosesPanel(this._popover, global.stage.get_event_actor(evt))) {
+        let source = global.stage.get_event_actor(evt);
+        if (!pressClosesPanel(this._popover, source)) {
+          // a right click on the empty popover (not a cell, not a button)
+          // opens the background menu
+          if (evt.get_button() === Clutter.BUTTON_SECONDARY && isBackground(source)) {
+            this._contextMenu.openForBackground(evt.get_coords());
+            return Clutter.EVENT_STOP;
+          }
           return Clutter.EVENT_PROPAGATE;
         }
         this.close();
         return Clutter.EVENT_STOP;
       });
-      this.connect('key-press-event', (actor, evt) => {
-        if (evt.get_key_symbol() === Clutter.KEY_Escape) {
-          this.close();
-          return Clutter.EVENT_STOP;
-        }
-        return Clutter.EVENT_PROPAGATE;
-      });
+      this.connect('key-press-event', (actor, evt) => this._interaction.onKey(evt));
     }
 
     _buildPopover(stack, files, view) {
@@ -290,6 +308,8 @@ export const StackPanel = GObject.registerClass(
       let groups = groupItems(files, stack.group ?? 'none', { sort: stack.sort });
       this._scroll = this._buildScroll(groups, view);
       this._panel.add_child(this._scroll);
+      this._caption = this._captionLabel();
+      this._panel.add_child(this._caption);
       if (stack.path) this._panel.add_child(this._openButton(stack));
     }
 
@@ -300,9 +320,71 @@ export const StackPanel = GObject.registerClass(
         view,
         scale: this._scale,
         workAreaWidth: wa.width,
-        makeCell: (f, rect, inView) => (view === 'list' ? this._listRow(f, inView) : this._gridCell(f, inView)),
+        makeCell: (f, rect, inView) =>
+          view === 'list' ? this._listRow(f, inView, rect.number) : this._gridCell(f, inView, rect.number),
       });
       return this._content.actor;
+    }
+
+    // The controller of the selection, the keyboard and the pointer; the cells
+    // made before it existed get their look now.
+    _buildInteraction(stack) {
+      let content = this._content;
+      let stackContext = () => stackContextFor(stack);
+      this._interaction = new StackInteraction({
+        panel: this,
+        stack,
+        items: content.items,
+        shape: shapeFromLayout(content.layout, content.size.height),
+        opts: {
+          stackContext,
+          // the caption follows the selection
+          onSelectionChange: () => this._updateCaption(),
+          // Menu and Shift+F10 open the item menu at the focus
+          preKey: (press) =>
+            this._interaction.mode === 'browse' &&
+            menuKeyPress(press) &&
+            this._contextMenu.openAtFocus(),
+        },
+      });
+      this._contextMenu = new StackContextMenu({
+        panel: this,
+        interaction: this._interaction,
+        stack,
+        stackContext,
+        extension: this.dock.extension,
+        saveOption: (field, value) =>
+          saveStackOption(this.dock.extension, stack, field, value, OPTION_CHOICES[field]),
+        openFolder: () => this._spawn(`${this._fileExplorer} ${GLib.shell_quote(stack.path)}`),
+      });
+      this._interaction.restyle();
+      this._updateCaption();
+    }
+
+    // The caption above Open in Files: as wide as the files, never wider, so
+    // a long name cannot stretch the popover, and two lines high always, so
+    // the popover does not change size with the selection. A name wraps
+    // rather than being cut: the part that tells screenshots apart is its end.
+    _captionLabel() {
+      let label = new St.Label({
+        style: 'color: rgba(255,255,255,0.75); font-size: 9pt; padding: 6px 8px 0 8px;',
+        x_align: Clutter.ActorAlign.START,
+      });
+      let text = label.clutter_text;
+      text.line_wrap = true;
+      text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+      text.ellipsize = Pango.EllipsizeMode.END;
+      let [, scrollWidth] = this._scroll.get_preferred_width(-1);
+      label.width = scrollWidth;
+      label.text = 'A\nA';
+      label.height = label.get_preferred_height(scrollWidth)[1];
+      label.text = '';
+      return label;
+    }
+
+    _updateCaption() {
+      if (!this._caption) return;
+      this._caption.text = captionFor(this._interaction.selectedItems(), new Date());
     }
 
     _openButton(stack) {
@@ -453,7 +535,22 @@ export const StackPanel = GObject.registerClass(
       return bin;
     }
 
-    _gridCell(f, inView) {
+    // what every cell reports to the controller: its clicks (any of the three
+    // buttons) and the pointer entering it; it keeps no key focus, so Space
+    // and Return reach the panel's key handler instead of pressing a button
+    _wireCell(cell, number, base) {
+      cell._baseStyle = base;
+      cell.can_focus = false;
+      cell.button_mask = St.ButtonMask.ONE | St.ButtonMask.TWO | St.ButtonMask.THREE;
+      cell._number = number;
+      cell.connect('clicked', (btn, button) =>
+        this._interaction.onCell(number, button, Clutter.get_current_event())
+      );
+      cell.connect('notify::hover', () => this._interaction.onHover(number, cell.hover));
+      this._interaction?.styleCell(number, cell);
+    }
+
+    _gridCell(f, inView, number) {
       let base = 'border-radius: 10px; padding: 4px;';
       let cell = new St.Button({ style: base, track_hover: true });
       let box = new St.BoxLayout({
@@ -466,23 +563,23 @@ export const StackPanel = GObject.registerClass(
       box.add_child(thumb);
       // two short lines (stackLayout.cellName): a long name keeps its start
       // and its end; a line still too wide is cut at its end
+      let nameBase = 'color: white; font-size: 9pt; text-align: center;';
       let label = new St.Label({
         text: cellName(f.name),
-        style: 'color: white; font-size: 9pt; text-align: center;',
+        style: nameBase,
         x_align: Clutter.ActorAlign.CENTER,
         x_expand: true,
       });
       label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
       box.add_child(label);
       cell.set_child(box);
-      cell.connect('clicked', () => this._open(f));
-      cell.connect('notify::hover', () => {
-        cell.style = cell.hover ? base + HOVER : base;
-      });
+      cell._nameLabel = label;
+      cell._nameBase = nameBase;
+      this._wireCell(cell, number, base);
       return cell;
     }
 
-    _listRow(f, inView) {
+    _listRow(f, inView, number) {
       let row = new St.Button({
         style: LIST_ROW_STYLE,
         track_hover: true,
@@ -498,29 +595,27 @@ export const StackPanel = GObject.registerClass(
         y_align: Clutter.ActorAlign.CENTER,
         x_expand: true,
       });
-      label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+      label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
       box.add_child(label);
       row.set_child(box);
-      row.connect('clicked', () => this._open(f));
-      row.connect('notify::hover', () => {
-        row.style = row.hover ? LIST_ROW_STYLE + HOVER : LIST_ROW_STYLE;
-      });
+      this._wireCell(row, number, LIST_ROW_STYLE);
       return row;
     }
 
     // Buttons stay clickable while the panel shrinks away after close();
-    // by then the dock reference is gone, so activation is ignored. An item
-    // with its own `activate` (a recent app) starts itself; a file opens in
-    // its default application, a folder in the file manager.
-    _open(f) {
-      if (this._closed) return;
-      this.dock._maybeBounce(this._target);
-      if (f.activate) {
+    // by then the dock reference is gone, so activation is ignored. The
+    // controller opens each item to open in turn: the first (index 0) closes
+    // the panel and bounces the dock icon, the rest follow it. An item with
+    // its own `activate` (a recent app) starts itself; a file opens in its
+    // default application, a folder in the file manager.
+    _open(f, index = 0) {
+      if (index === 0) {
+        if (this._closed) return;
+        this.dock._maybeBounce(this._target);
         this.close();
-        f.activate();
-        return;
       }
-      this._spawn(openCommand(f, this._fileExplorer));
+      if (f.activate) f.activate();
+      else trySpawnCommandLine(openCommand(f, this._fileExplorer)).catch((err) => console.log(err));
     }
 
     _spawn(cmd) {

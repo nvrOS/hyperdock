@@ -525,7 +525,7 @@ export function commandFor(press, ctx)   // -> { command, ...args } | null
 
 `ctx = { mode, stack: { kind: 'folder'|'recents', writable }, hasSelection, clipboardHasFiles }` with `mode` one of `'browse'` (default), `'preview'` (Quick Look open), `'rename'` (inline rename entry open), `'menu'` (a context menu open).
 
-`latinKey`: when `key` is a single ASCII letter the result is that letter lower-cased (Dvorak and Colemak keep their printed letters, GTK's rule); only when the layout produces no ASCII letter (Cyrillic, Greek, ...) is the letter looked up in a fixed table of the xkb keycodes of the letters on a QWERTY board (Q=24 W=25 E=26 R=27 T=28 Y=29 U=30 I=31 O=32 P=33 A=38 S=39 D=40 F=41 G=42 H=43 J=44 K=45 L=46 Z=52 X=53 C=54 V=55 B=56 N=57 M=58); any other keycode returns the lower-cased `key` (so `Delete`, `F2`, `space`, `Return` stay as they are).
+`latinKey`: when `key` is a single ASCII letter the result is that letter lower-cased (Dvorak and Colemak keep their printed letters, GTK's rule); only when the layout's key is a **letter of a non-Latin script** (a keysym named `Cyrillic_*`, `Ukrainian_*`, `Serbian_*`, `Macedonia_*`, `Byelorussian_*`, `Greek_*`, `hebrew_*`, `Arabic_*`, `Armenian_*`, `Georgian_*`, `Thai_*`, `Hangul*`, `kana_*`, or a Unicode keysym `UXXXX` of a non-Latin letter) or when the layout reports no key at all is the letter looked up in a fixed table of the xkb keycodes of the letters on a QWERTY board (Q=24 W=25 E=26 R=27 T=28 Y=29 U=30 I=31 O=32 P=33 A=38 S=39 D=40 F=41 G=42 H=43 J=44 K=45 L=46 Z=52 X=53 C=54 V=55 B=56 N=57 M=58); every other key returns the lower-cased `key` unchanged, so `Delete`, `F2`, `space`, `Return` stay as they are and punctuation on a Latin layout is never remapped (Dvorak `;` sits on keycode 52 and Bepo `.` on keycode 55: neither is Ctrl+Z or Ctrl+V; an accented Latin letter such as `eacute` is not remapped either).
 
 `commandFor` returns `null` (the caller propagates the event, never consumes it) for: any press with `super`; presses of modifier keys themselves (`Shift_L`, `Shift_R`, `Control_L`, `Control_R`, `Alt_L`, `Alt_R`, `Meta_L`, `Meta_R`, `Super_L`, `Super_R`, `ISO_Level3_Shift`, `ISO_Level5_Shift`, `ISO_Next_Group`, `ISO_Prev_Group`, `Mode_switch`, `Caps_Lock`, `Num_Lock`, `Scroll_Lock`, `Hyper_L`, `Hyper_R`); everything when `mode` is `'menu'`. So the layout switch (Super+Space, Alt+Shift, Ctrl+Shift, Caps Lock) and a tap of Super reach the Shell untouched.
 
@@ -599,7 +599,7 @@ export class UndoLog {
   canUndo(); canRedo()
   undo()                // -> a plan to execute, or null
   redo()
-  settle(plan, ok, actualItems?)   // the caller reports whether the plan ran; a failed plan is dropped from the log; on success `actualItems` ([{from,to}], what really happened) replaces the items of the plan's entry, so a redo that renamed a destination is undone against the real path
+  settle(plan, ok, actualItems?)   // the caller reports whether the plan ran (a plan is `{ id, seq, dir: 'undo'|'redo', op, items }`, `seq` numbering the plans issued for the entry; a plan whose entry is no longer waiting where the plan left it or was handed out again since, because an undo and a redo overlapped, an undo was repeated or a push cleared the redo stack, is stale and ignored); a failed plan is dropped from the log; on success `actualItems` ([{from,to}], what really happened, in the shape of the plan that ran) replaces the items of the plan's entry (an undo plan's items are inverted back into the entry's shape first), so a redo that renamed a destination is undone against the real path and an undo that restored `a.png` as `a 2.png` is redone from `a 2.png`
   clear()
   describe(entry)       // 'Moved 3 items to Trash' for the toast
 }
@@ -690,7 +690,7 @@ These are now behaviour covered by the checks; wave-1 code relies on them.
 - **folderStackEntries**: `addFolder`, `removeFolder` and `moveFolder` return the same array when nothing changes; garbage entries are kept and never match; `addFolder` stores the path as given.
 - **stackMenuModel**: `ctx.kind` is ignored; Set as Wallpaper is enabled only for `count === 1`; `inTrash` swaps Move to Trash for Delete Permanently (`deletePermanently`); there is no Redo entry; the background Open in Files is `showInFiles` with no accel; every Sort/Group/View child has a boolean `checked`.
 
-**Known open findings (ticket [#78](https://github.com/alex-mextner/hyperdock/issues/78)):** a `text/uri-list` of file URIs next to browser markers is still classified as `files` (a web page can offer a file href); `latinKey` falls back to the keycode table for any non-letter key (Dvorak `;`, Bepo `.`); `settle` cannot tell an undo plan from a redo plan. Fix them before glue uses the modules; the contract text of 11.2, 11.5 and 11.6 changes with them.
+**Review findings of ticket [#78](https://github.com/alex-mextner/hyperdock/issues/78) (fixed, covered by checks):** a drag whose `text/uri-list` of file URIs comes with browser markers (`text/x-moz-url`, `_NETSCAPE_URL`, `text/html`) is never `files` (a web page controls every payload and could offer a file href); `latinKey` falls back to the keycode table only for letters of a non-Latin script; `settle` knows the direction of a plan (`dir`), inverts an undo plan's actual items and ignores a stale plan.
 
 ## 12. Tests, settings and proofs
 

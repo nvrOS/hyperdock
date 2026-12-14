@@ -5,11 +5,14 @@
 // or imports gi://: the log only decides which plan the glue must execute
 // next, so it can be checked in plain gjs.
 //
-// Plans are `{ id, op, items }`; `id` ties a plan back to its log entry so
-// settle() can drop it. Entries and plans are copied on the way in and out, so
-// a caller mutating what it got never changes the log. The undo stack is
-// trimmed to `limit` after every push and every redo. Entries whose op has no
-// inverse (`restore`, unknown) are ignored by push.
+// Plans are `{ id, seq, dir, op, items }`; `id` ties a plan back to its log entry so
+// settle() can find it, `seq` numbers the plans issued for it (only the last one
+// settles), `dir` is 'undo' for the inverse that undo() returns and 'redo' for the
+// forward plan that redo() returns (the two have different item shapes, so settle
+// needs to know which one reported back). Entries and plans are copied on the way
+// in and out, so a caller mutating what it got never changes the log. The undo
+// stack is trimmed to `limit` after every push and every redo. Entries whose op
+// has no inverse (`restore`, unknown) are ignored by push.
 
 const INVERSE_BUILDERS = {
   trash: (items) => ({
@@ -26,6 +29,17 @@ const INVERSE_BUILDERS = {
   }),
   copy: (items) => ({ op: 'trash', items: items.map(({ to }) => ({ from: to })) }),
   mkdir: (items) => ({ op: 'trash', items: items.map(({ to }) => ({ from: to })) }),
+};
+
+// The entry items that produced an undo plan's actual items (the other direction
+// of INVERSE_BUILDERS). `old` are the entry's items: a copy's or mkdir's inverse
+// is a trash of what was created, which only tells where the created path is.
+const ENTRY_FROM_UNDO = {
+  trash: (actual) => actual.map(({ from, to }) => ({ from: to, to: from })),
+  move: (actual) => actual.map(({ from, to }) => ({ from: to, to: from })),
+  rename: (actual) => actual.map(({ from, to }) => ({ from: to, to: from })),
+  copy: (actual, old) => actual.map(({ from }, i) => ({ ...old[i], to: from })),
+  mkdir: (actual, old) => actual.map(({ from }, i) => ({ ...old[i], to: from })),
 };
 
 const VERBS = {
@@ -53,6 +67,7 @@ export class UndoLog {
   #undoStack = [];
   #redoStack = [];
   #nextId = 1;
+  #nextSeq = 1;
 
   constructor(limit = 20) {
     this.#limit = limit;
@@ -81,7 +96,8 @@ export class UndoLog {
     const entry = this.#undoStack.pop();
     if (!entry) return null;
     this.#redoStack.push(entry);
-    return { id: entry.id, ...INVERSE_BUILDERS[entry.op](entry.items) };
+    entry.seq = this.#nextSeq++;
+    return { id: entry.id, seq: entry.seq, dir: 'undo', ...INVERSE_BUILDERS[entry.op](entry.items) };
   }
 
   redo() {
@@ -89,19 +105,27 @@ export class UndoLog {
     if (!entry) return null;
     this.#undoStack.push(entry);
     this.#trim();
-    return { id: entry.id, op: entry.op, items: copyItems(entry.items) };
+    entry.seq = this.#nextSeq++;
+    return { id: entry.id, seq: entry.seq, dir: 'redo', op: entry.op, items: copyItems(entry.items) };
   }
 
   // A failed plan drops its entry. A successful one may carry the paths the
-  // transfer really produced (a redo renamed `a copy.png` to `a copy 2.png`);
-  // the entry adopts them so its undo targets the real paths.
+  // operation really produced (a redo renamed `a copy.png` to `a copy 2.png`, an
+  // undo restored `a.png` as `a 2.png`); the entry adopts them so its next undo or
+  // redo targets the real paths. A plan is only settled while its entry still waits
+  // where the plan left it (an undo plan: in the redo stack; a redo plan: in the
+  // undo stack) and was not handed out again since
+  // (`seq` is the number of the plan issued last for the entry): after an undo and a
+  // redo overlapped, an undo repeated before the first reported back, or after a push
+  // cleared the redo stack, the late report of the other plan changes nothing.
   settle(plan, ok, actualItems) {
-    if (!plan) return;
+    const entry = this.#pendingEntry(plan);
+    if (!entry) return;
     if (ok) {
-      this.#adoptItems(plan.id, actualItems);
+      this.#adoptItems(entry, plan.dir, actualItems);
       return;
     }
-    const keep = (entry) => entry.id !== plan.id;
+    const keep = (e) => e.id !== entry.id;
     this.#undoStack = this.#undoStack.filter(keep);
     this.#redoStack = this.#redoStack.filter(keep);
   }
@@ -117,10 +141,17 @@ export class UndoLog {
     return describeCount(entry.op, entry.items?.length ?? 0);
   }
 
-  #adoptItems(id, actualItems) {
+  #pendingEntry(plan) {
+    if (!plan) return undefined;
+    const stack = plan.dir === 'undo' ? this.#redoStack : this.#undoStack;
+    return stack.find((entry) => entry.id === plan.id && entry.seq === plan.seq);
+  }
+
+  #adoptItems(entry, dir, actualItems) {
     if (!Array.isArray(actualItems)) return;
-    const entry = [...this.#undoStack, ...this.#redoStack].find((e) => e.id === id);
-    if (entry) entry.items = copyItems(actualItems);
+    const actual = copyItems(actualItems);
+    entry.items =
+      dir === 'undo' ? ENTRY_FROM_UNDO[entry.op](actual, entry.items) : actual;
   }
 
   #trim() {
