@@ -15,7 +15,8 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import { pointerFor } from './stackScenarios.js';
-import { gridGeometry, gridProblems } from './stackGridScenarios.js';
+import { gridGeometry } from './stackGridScenarios.js';
+import { gridProblems, endOfListProblems } from './gridProblems.js';
 import { thumbnailable } from './thumbQueue.js';
 
 const S = 'stackopen';
@@ -147,7 +148,33 @@ async function scrollToEnd(h, wd, panel) {
   adj.value = adj.upper - adj.page_size;
   await h.sleep(50);
   const ready = await until(h, 60000, () => picturesPending(panel) === 0);
-  return { scrollReadyMs: ready ? Math.round(now() - t0) : null, scrollBlockMs: wd.worst() };
+  return { scrollReadyMs: ready ? Math.round(now() - t0) : null, scrollBlockMs: wd.worst(), end: endOfList(panel) };
+}
+
+// the end of the scrolled list as the pure endOfListProblems rule reads it:
+// the cells in the scroll's view, the ones of image files among them, and how
+// many of those show a texture (counted per cell, so a cell whose picture
+// never arrived is not skipped)
+function endOfList(panel) {
+  const adj = panel._scroll.vadjustment;
+  const [sx, sy] = panel._scroll.get_transformed_position();
+  const [sw, sh] = panel._scroll.get_transformed_size();
+  const content = panel._content;
+  const inView = [];
+  content._realized.forEach((cell, number) => {
+    const [x, y] = cell.get_transformed_position();
+    const [w, h] = cell.get_transformed_size();
+    if (y + h > sy && y < sy + sh && x + w > sx && x < sx + sw) inView.push({ cell, item: content._items[number] });
+  });
+  const images = inView.filter(({ item }) => item.type.startsWith('image/'));
+  const shows = ({ cell }) => collect(cell, St.Bin).some((bin) => !!bin.get_child?.()?.content);
+  return {
+    atEnd: adj.value >= adj.upper - adj.page_size - 1,
+    inView: inView.length,
+    pictures: images.length,
+    loaded: images.filter(shows).length,
+    failed: content.realizedItems().filter((i) => i.type.startsWith('image/') && i.thumbFailed).length,
+  };
 }
 
 async function closeDropdown(dock, h) {
@@ -192,6 +219,8 @@ async function measureStack(d, dock, ext, h, wd, stack, label) {
       h.check(S, `${label}: cells stand on one column grid, none overlaps`, problems.length === 0, problems);
       const scrolled = await scrollToEnd(h, wd, panel);
       h.check(S, `${label}: the end of the list loads`, scrolled.scrollReadyMs !== null, scrolled);
+      const endProblems = endOfListProblems(scrolled.end);
+      h.check(S, `${label}: end cells are realized with loaded textures, none failed`, endProblems.length === 0, endProblems);
       h.say({ scenario: S, label, run: 'scroll', ...scrolled });
       await h.shot(`stackopen-${label}-end`);
     }

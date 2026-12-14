@@ -16,7 +16,18 @@ import * as Compat from './compat.js';
 import { layoutScenario, widthScenario } from './layoutScenarios.js';
 import { stacksScenario } from './stackScenarios.js';
 import { stackOpenScenario } from './stackOpenScenarios.js';
+import { fanScenario } from './fanScenarios.js';
+import { stackfanClickScenario, stackfanKeysScenario } from './fanInteractionScenarios.js';
 import { appGridPileScenario } from './appGridPileScenarios.js';
+import { stackintKeysScenario } from './stackKeysScenarios.js';
+import {
+  stackintClickScenario,
+  stackintKeysNavScenario,
+  stackintSelectScenario,
+  stackintSuperScenario,
+  stackintTypeScenario,
+} from './stackInteractionScenarios.js';
+import { stackintCaptionScenario, stackintMenuScenario } from './stackMenuScenarios.js';
 
 let started = false;
 let stopped = false;
@@ -136,7 +147,18 @@ const SCENARIOS = {
   width: (ext) => widthScenario(ext, helpers),
   stacks: (ext) => stacksScenario(ext, helpers),
   stackopen: (ext) => stackOpenScenario(ext, helpers),
+  fan: (ext) => fanScenario(ext, helpers),
+  'stackfan-click': (ext) => stackfanClickScenario(ext, helpers),
+  'stackfan-keys': (ext) => stackfanKeysScenario(ext, helpers),
   appgrid: (ext) => appGridPileScenario(ext, helpers),
+  'stackint-select': (ext) => stackintSelectScenario(ext, helpers),
+  'stackint-keys-nav': (ext) => stackintKeysNavScenario(ext, helpers),
+  'stackint-keys': (ext) => stackintKeysScenario(ext, helpers),
+  'stackint-click': (ext) => stackintClickScenario(ext, helpers),
+  'stackint-type': (ext) => stackintTypeScenario(ext, helpers),
+  'stackint-super': (ext) => stackintSuperScenario(ext, helpers),
+  'stackint-menu': (ext) => stackintMenuScenario(ext, helpers),
+  'stackint-caption': (ext) => stackintCaptionScenario(ext, helpers),
 };
 
 // Called by probe() after the first enable
