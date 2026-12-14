@@ -52,6 +52,11 @@ Releases of the fork are cut from the `mac-tahoe` branch by pushing a tag; the
 * A finished or interrupted bounce leaves nothing translated on either axis; the animator is split into per-concern modules.
 * Over-complex functions split to satisfy the complexity lint (no behaviour change).
 
+### v1.4.3 (metadata `version` 104)
+
+* Running dots sit clear of the icon art on one shared baseline with macOS-like proportions (gap 0.23, dot 0.10, edge margin 0.066 of the icon size); icons lift and dots drop so they no longer touch.
+* The dock struts grow by about 0.27 of the icon size (about 13 px at a 48 px icon) and windows are pushed up by that.
+
 ### Cutting a release
 
 1. Bump `version` in `package.json` (`MAJOR.MINOR.PATCH`) and `version` in `metadata.json`
