@@ -329,6 +329,32 @@ export default class HyperdockExt extends Extension {
   }
 
   enable() {
+    // the Shell's rebase (see disable()) can also enable an instance that is already running; if a
+    // rebase's own disable() meanwhile ran and a later one found it off, the dock stays on screen
+    // while the Shell lists the extension as off, and turning it off and on again recovers it
+    if (this._enabled) return;
+    // a teardown that threw (a normal disable() or the rollback below) left connections nothing can
+    // reach any more; a second set on top of them would double every handler, so this instance stays
+    // off until the next login
+    if (this._teardownFailed) throw new Error('hyperdock: an earlier teardown failed, so it cannot be enabled again');
+    this._enabled = true;
+    this._lifecycle = (this._lifecycle ?? 0) + 1;
+    try {
+      this._setUp();
+    } catch (err) {
+      // A setup that threw must not leave the instance marked enabled: a later enable() would
+      // return early and never retry. disable() clears the flag first, and every step of it
+      // tolerates a piece that setup never built.
+      try {
+        this.disable();
+      } catch (rollbackErr) {
+        console.error('d2da: enable rollback', rollbackErr);
+      }
+      throw err;
+    }
+  }
+
+  _setUp() {
     // Use UUID to avoid conflicting with other instances of this extensions (multi user setup)
     if (!this.uuid) {
       this.uuid = GLib.get_user_name();
@@ -432,6 +458,24 @@ export default class HyperdockExt extends Extension {
   }
 
   disable() {
+    // The Shell can call disable() on an instance that is already disabled: its extension "rebase"
+    // (extensionSystem._callExtensionDisable) disables the later extensions and awaits each re-enable,
+    // and a second enabled-extensions change in that window disables the same instance again. A throw
+    // here puts the extension into the Shell's sticky ERROR state.
+    if (!this._enabled) return;
+    this._enabled = false;
+    this._lifecycle++;
+    try {
+      this._tearDown();
+    } catch (err) {
+      // what a throwing teardown left connected cannot be reached any more: enable() must not
+      // build a second set on top of it
+      this._teardownFailed = true;
+      throw err;
+    }
+  }
+
+  _tearDown() {
     const probeTimers = {
       loop: this._timer,
       hi: this._hiTimer,
@@ -471,13 +515,13 @@ export default class HyperdockExt extends Extension {
     this.windowTracker?.destroy();
     this.windowTracker = null;
 
-    this.integrations.disable();
+    this.integrations?.disable();
     this.integrations = null;
 
     this.appGridPile?.destroy();
     this.appGridPile = null;
 
-    this.services.disable();
+    this.services?.disable();
     this.services = null;
     this._lastServicesUpdate = 0;
 
@@ -491,7 +535,7 @@ export default class HyperdockExt extends Extension {
     this._loTimer = null;
     this._diagnosticTimer = null;
 
-    this._style.unloadAll();
+    this._style?.unloadAll();
     this._style = null;
 
     delete this.icon_theme;
@@ -549,7 +593,7 @@ export default class HyperdockExt extends Extension {
   }
 
   _autohiders() {
-    return this.docks.map((d) => {
+    return (this.docks ?? []).map((d) => {
       return d.autohider;
     });
   }
@@ -578,55 +622,61 @@ export default class HyperdockExt extends Extension {
     return idx;
   }
 
-  async _loadConfig() {
-    this._config = {};
-    const configDir = GLib.build_filenamev([
-      GLib.get_user_config_dir(),
-      'd2da',
-    ]);
-    let fn_config = Gio.File.new_for_path(
-      GLib.build_filenamev([configDir, 'config.json'])
-    );
-    if (fn_config.query_exists(null)) {
-      try {
-        const contents = await loadFile(fn_config);
-        this._config = JSON.parse(contents);
-      } catch (err) {
-        console.error('d2da: loadConfig', err);
-      }
+  // Reads one of the user's JSON files: the parsed object, undefined when the file is missing, or null
+  // when it is unreadable or `stale()` by the time the read finishes (a read that outlives disable() or a rolled-back enable()
+  // must not fill the instance or load the user's stylesheet into the theme again).
+  async _readConfigJson(configDir, name, stale) {
+    const file = Gio.File.new_for_path(GLib.build_filenamev([configDir, name]));
+    if (!file.query_exists(null)) return undefined;
+    try {
+      const contents = await loadFile(file);
+      return stale() ? null : JSON.parse(contents);
+    } catch (err) {
+      console.error('d2da: loadConfig', err);
+      return null;
+    }
+  }
 
+  _applyIconMaps(json, configDir) {
+    if (json['icons']) {
+      this.icon_map = json['icons'];
+      this.icon_map_cache = {};
+      this._cacheSvgIcons(this.icon_map, this.icon_map_cache, configDir);
+    }
+    if (json['apps']) {
+      this.app_map = json['apps'];
+      this.app_map_cache = {};
+      this._cacheSvgIcons(this.app_map, this.app_map_cache, configDir);
+    }
+  }
+
+  async _loadConfig() {
+    const lifecycle = this._lifecycle;
+    const stale = () => lifecycle !== this._lifecycle;
+    this._config = {};
+    const configDir = GLib.build_filenamev([GLib.get_user_config_dir(), 'd2da']);
+
+    const config = await this._readConfigJson(configDir, 'config.json', stale);
+    if (stale()) return;
+    if (config !== undefined) {
+      if (config) this._config = config;
       this._precomputeConfig();
     }
 
-    let fn_icons = Gio.File.new_for_path(
-      GLib.build_filenamev([configDir, 'icons.json'])
-    );
-    if (fn_icons.query_exists(null)) {
+    const icons = await this._readConfigJson(configDir, 'icons.json', stale);
+    if (stale()) return;
+    if (icons) {
       try {
-        const contents = await loadFile(fn_icons);
-        let json = JSON.parse(contents);
-        if (json['icons']) {
-          this.icon_map = json['icons'];
-          this.icon_map_cache = {};
-          this._cacheSvgIcons(this.icon_map, this.icon_map_cache, configDir);
-        }
-        if (json['apps']) {
-          this.app_map = json['apps'];
-          this.app_map_cache = {};
-          this._cacheSvgIcons(this.app_map, this.app_map_cache, configDir);
-        }
+        this._applyIconMaps(icons, configDir);
       } catch (err) {
+        // one bad entry in icons.json must not keep the user's style.css from loading
         console.error('d2da: loadConfig', err);
       }
     }
 
-    let fn_style = Gio.File.new_for_path(
-      GLib.build_filenamev([configDir, 'style.css'])
-    );
+    const fn_style = Gio.File.new_for_path(GLib.build_filenamev([configDir, 'style.css']));
     if (fn_style.query_exists(null)) {
-      let ctx = St.ThemeContext.get_for_stage(global.stage);
-      let theme = ctx.get_theme();
-      theme.load_stylesheet(fn_style);
+      St.ThemeContext.get_for_stage(global.stage).get_theme().load_stylesheet(fn_style);
     }
   }
 
@@ -869,7 +919,7 @@ export default class HyperdockExt extends Extension {
     this._pendingReactions?.clear();
     this._pendingReactions = null;
 
-    this._settingsKeys.disconnectSettings();
+    this._settingsKeys?.disconnectSettings();
     this._settingsKeys = null;
     this._settings = null;
 
@@ -1076,9 +1126,9 @@ export default class HyperdockExt extends Extension {
 
   _removeEvents() {
     Main.wm.removeKeybinding('toggle-autohide-shortcut');
-    this._appSystem.disconnectObject(this);
+    this._appSystem?.disconnectObject(this);
     this._appSystem = null;
-    this._appFavorites.disconnectObject(this);
+    this._appFavorites?.disconnectObject(this);
     this._appFavorites = null;
     Main.extensionManager.disconnectObject(this);
     Main.overview.disconnectObject(this);
