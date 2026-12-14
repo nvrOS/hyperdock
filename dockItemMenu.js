@@ -20,6 +20,9 @@ import { StackPanel } from './stackPanel.js';
 import { fillThumbnail } from './stackThumbs.js';
 import { Latest } from './stackModel.js';
 import { snapToPixel } from './iconGeometry.js';
+import { fanOrder } from './fanOrder.js';
+import { middleCut } from './stackCaption.js';
+import { FanInteraction } from './fanInteraction.js';
 
 const ANIM_POSITION_PER_SEC = 450 / 1000;
 
@@ -33,26 +36,22 @@ function resolveStackView(f, maxFan) {
   return view;
 }
 
-// Caps the fan at maxFan files, adds a 'More...' entry that opens the folder
-// when files were cut, and orders them by index.
+// Caps the fan at maxFan files and adds a 'More...' entry that opens the
+// folder when files were cut. Returned nearest the dock first (fanOrder).
 function buildFanItems(f, files, maxFan, file_explorer, target) {
   files = files.slice(0, maxFan);
   // a stack with no folder (Recents) has nowhere for "More..." to go
+  let more = null;
   if (f.folder && files.length < f.total()) {
-    files = [
-      {
-        index: -1,
-        name: 'More...',
-        exec: `${file_explorer} ${GLib.shell_quote(f.folder)}`,
-        icon: target._icon.icon_name,
-        type: 'exec',
-      },
-      ...files,
-    ];
+    more = {
+      index: -1,
+      name: 'More...',
+      exec: `${file_explorer} ${GLib.shell_quote(f.folder)}`,
+      icon: target._icon.icon_name,
+      type: 'exec',
+    };
   }
-  return files.sort(function (a, b) {
-    return a.index > b.index ? 1 : -1;
-  });
+  return fanOrder(files, more);
 }
 
 // The command a fan entry runs: "More..." its own, a folder in the file
@@ -109,13 +108,30 @@ export const DockItemList = GObject.registerClass(
 
       this._box = null;
       this._labels = null;
+      this._interaction = null;
+      this._grab = null;
+      this._dismissId = 0;
+      // the drag-out slice sets this: called with { numbers, uris, event }
+      this.onDragStart = null;
 
+      // a press on an entry belongs to the entry (its click opens it, a drag
+      // may start from it); a press anywhere else closes the fan
       this.connect('button-press-event', (obj, evt) => {
         if (!this._box || !this._box.get_children().length) {
           return Clutter.EVENT_PROPAGATE;
         }
-        this.slideOut();
+        if (this._interaction?.pressCloses(global.stage.get_event_actor(evt)) ?? true) {
+          this.slideOut();
+        }
         return Clutter.EVENT_PROPAGATE;
+      });
+      this.connect('key-press-event', (obj, evt) =>
+        this._interaction?.onKey(evt) ?? Clutter.EVENT_PROPAGATE
+      );
+      this.connect('destroy', () => {
+        this._releaseGrab();
+        if (this._dismissId) GLib.Source.remove(this._dismissId);
+        this._dismissId = 0;
       });
     }
 
@@ -160,6 +176,8 @@ export const DockItemList = GObject.registerClass(
       return target;
     }
 
+    // `list` is nearest the dock first. The widgets are added farthest first
+    // so that the nearer entry paints over the farther one, as it always did.
     slideIn(target, list) {
       if (this._box) {
         this.remove_child(this._box);
@@ -199,10 +217,10 @@ export const DockItemList = GObject.registerClass(
       //   iconAdjust += 0.5;
       // }
 
-      let file_explorer = dock.extension.file_explorer();
-
       let icon_size = iconSize * iconAdjust;
-      list.forEach((l) => {
+      let cells = [];
+      [...list].reverse().forEach((l, i) => {
+        let number = list.length - 1 - i;
         let w = new St.Widget({ name: 'd2daListItem' });
         let wl = new St.Widget({ name: 'd2daListLabelContainer' });
         let icon = new St.Widget({
@@ -215,7 +233,7 @@ export const DockItemList = GObject.registerClass(
         this._box.add_child(w);
         this._labels.add_child(wl);
 
-        let short = (l.name ?? '').replace(/(.{32})..+/, '$1...');
+        let short = middleCut(l.name);
         let label = new St.Label({ name: 'd2daListLabel', style_class: 'dash-label', text: short });
         w.add_child(icon);
         w._label_container = wl;
@@ -239,19 +257,12 @@ export const DockItemList = GObject.registerClass(
         // label.style = 'font-size: 32pt';
         // label.set_scale(0.5, 0.5);
 
-        icon.connect('button-press-event', () => {
-          this.visible = false;
-          this.dock._maybeBounce(this._target);
-          // an app of the Recents stack starts itself
-          if (l.activate) {
-            l.activate();
-            return;
-          }
-          trySpawnCommandLine(fanCommand(l, file_explorer)).catch((err) => {
-            console.log(err);
-          });
-        });
+        // the entry is activated by its click (fanInteraction.js), never by the press
+        w._number = number;
+        cells[number] = { icon, label };
       });
+
+      this._attachInteraction(list, cells);
 
       let tp = this._target.get_transformed_position();
       let angleInc = 0 + 2.5 * dock.extension.items_pullout_angle;
@@ -374,7 +385,62 @@ export const DockItemList = GObject.registerClass(
       }
     }
 
+    // Gives the entries to the controller (made with the first fan) and takes
+    // the grab, so that Esc, the arrows, Space and Enter reach the fan. The
+    // grab is the one StackPanel takes: Main.pushModal with no action mode.
+    _attachInteraction(list, cells) {
+      let dock = this.dock;
+      this._interaction ??= new FanInteraction(this, {
+        edge: dock._position,
+        stack: this._target._folderStack,
+        activate: (item) => this._openEntry(item),
+        onDragStart: (info) => this.onDragStart?.(info),
+      });
+      this._interaction.setEntries(list, cells);
+      if (!this._grab) this._grab = Main.pushModal(this);
+      this.grab_key_focus();
+    }
+
+    _releaseGrab() {
+      if (!this._grab) return;
+      Main.popModal(this._grab);
+      this._grab = null;
+    }
+
+    // The controller's Escape. The fan fades out and goes with the grab.
+    close() {
+      this.slideOut();
+    }
+
+    // The seam of the item menu (a right click on an entry): `number` is the
+    // entry's position, nearest the dock first; `event` the Clutter event.
+    onItemContext(_number, _event) {}
+
+    // Runs one entry: an app of the Recents stack starts itself, a file opens
+    // in its default application, a folder (and "More...") in the file manager.
+    // The fan is dismissed before it goes, but destroyed on the next idle:
+    // the click that opened the entry is still being delivered to it.
+    _openEntry(item) {
+      let dock = this.dock;
+      this._releaseGrab();
+      this.visible = false;
+      dock._maybeBounce(this._target);
+      this._dismissId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+        this._dismissId = 0;
+        if (dock._list === this) dock._destroyList();
+        return GLib.SOURCE_REMOVE;
+      });
+      if (item.activate) {
+        item.activate();
+        return;
+      }
+      trySpawnCommandLine(fanCommand(item, dock.extension.file_explorer())).catch((err) => {
+        console.log(err);
+      });
+    }
+
     slideOut() {
+      this._releaseGrab();
       if (!this._hidden) {
         this._hidden = true;
         this._hiddenFrames = 80;

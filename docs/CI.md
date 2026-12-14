@@ -51,6 +51,10 @@ const { module } = await importWithStubs('launcherEntry.js', {
 | `stack_pile_check.js` | the pile renderer (`apps/stack-pile.js`): PNG output, nothing clipped, missing files fall back to cards |
 | `app_grid_pile_selection_check.js`, `app_grid_pile_layout_check.js`, `app_first_seen_check.js` | the apps icon's pile: which apps (counts, pinned/running/helper exclusions, ordering), where the icons lie (deterministic, inside the plate), when an app was first seen installed (upgrades never make it new) |
 | `stack_selection_check.js`, `stack_hotkeys_check.js`, `stack_clipboard_check.js`, `unique_name_check.js`, `undo_log_check.js`, `drop_classify_check.js`, `web_links_check.js`, `drop_slot_check.js`, `folder_stack_entries_check.js`, `stack_menu_model_check.js` | stack dropdown interactions ([STACK_INTERACTIONS.md](STACK_INTERACTIONS.md)): selection and keyboard navigation, the layout-independent hotkey map, Nautilus clipboard payloads, collision-safe names, the undo log, what a drop carries and where it lands on the dock, web-link normalisation, folder-stacks edits, the context menu contents |
+| `stack_interaction_check.js`, `stack_context_menu_check.js`, `stack_caption_check.js`, `stack_file_commands_check.js` | the dropdown's controller and its seams: selection/keyboard/pointer rules on plain data, what the context menus offer and which apps Open With lists, the caption text (name, size, date, count) and its middle-cut, what each file command plans and when it is enabled |
+| `stack_file_ops_check.js`, `stack_file_ops_rules_check.js`, `stack_clipboard_glue_check.js` | file operations against a temporary folder (trash and restore, move, copy, rename, undo/redo, failures), the pure rules (names, texts, toast position), the Nautilus clipboard glue |
+| `fan_order_check.js`, `fan_interaction_check.js` | the fan: entries nearest the dock first with `More...` last, and the pointer/keyboard rules of the fan |
+| `stack_grid_problems_check.js` | what a grid geometry scenario must flag (cells off the columns, overlapping cells, a header that does not span the width) |
 | `desktop_escape_check.js` | `.desktop` value/Exec escaping, round-tripped through the real keyfile and shell parsers for hostile paths |
 | `geometry_check.js` | `isInRect` / `isOverlapRect` / distance helpers behind hit-testing and intellihide |
 | `timer_check.js`, `window_tracker_check.js`, `compat_baseline_check.js` | timer hardening, window tracking lifecycle, Shell compatibility layer |
@@ -75,6 +79,15 @@ tools/smoke-docker.sh visual --update
 ```
 
 To provoke a failure on purpose: `D2DA_SMOKE_SETTINGS='icon-size=0.6' tools/smoke-docker.sh visual`.
+
+## Nested stack scenarios
+
+The stack dropdown scenarios (`stackint-*`, `stackfan-*`, `fileops`, `fan`, `stackopen`) run in the
+headless nested shell of `tools/stacks-shell.sh`. `tools/stackint-shell.sh` wraps it in a private
+`XDG_RUNTIME_DIR` and compares the real `dconf dump /` and `systemctl --user show-environment`
+before and after (exit 3 when either changed); `D2DA_STACKS_SCENARIO=<comma list>` picks the
+scenarios, default is `DEFAULT_SCENARIOS` in the script, `D2DA_STACKS_POSITION=3` runs the fan
+ones under a top dock. Screenshots land in `$D2DA_STACKS_OUT/shots` (default `stackint-out`).
 
 ## Git hooks
 

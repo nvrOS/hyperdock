@@ -34,13 +34,84 @@ const MODIFIER_KEYS = new Set([
 ]);
 
 // GTK's rule: a layout that itself produces an ASCII letter (Dvorak, Colemak)
-// keeps its printed letter; only a layout without one (Cyrillic, Greek, ...)
-// falls back to the letter at that physical keycode.
+// keeps its printed letter; only a letter of a non-Latin script (Cyrillic, Greek,
+// ...) falls back to the letter at that physical keycode. Punctuation and every
+// other key stay as the layout reports them: on Dvorak keycode 52 is the
+// semicolon and on Bepo keycode 55 is the period, neither is Ctrl+Z or Ctrl+V.
 const isAsciiLetter = (key) => typeof key === 'string' && /^[A-Za-z]$/.test(key);
 
-export function latinKey(keycode, key) {
+// X keysym name prefixes of the scripts that have no Latin letters on a layout
+// (compared lower-case): Cyrillic_, Greek_, hebrew_, Arabic_, ...
+const NON_LATIN_PREFIXES = [
+  'cyrillic_', 'ukrainian_', 'serbian_', 'macedonia_', 'byelorussian_', 'greek_',
+  'hebrew_', 'arabic_', 'farsi_', 'armenian_', 'georgian_', 'thai_', 'sinh_',
+  'hangul', 'kana_', 'katakana', 'hiragana',
+];
+// Named keysyms of those scripts that are punctuation, not letters, under both of
+// their X names (Armenian_but is Armenian_separation_mark, Armenian_amanak is
+// Armenian_exclam, ...). Accented Greek letters stay letters.
+const PUNCTUATION_NAMES = new Set([
+  'armenian_separation_mark', 'armenian_but', 'armenian_exclam', 'armenian_amanak',
+  'armenian_accent', 'armenian_shesht', 'armenian_question', 'armenian_paruyk',
+  'armenian_apostrophe', 'armenian_full_stop', 'armenian_verjaket',
+  'armenian_hyphen', 'armenian_yentamna', 'arabic_comma', 'arabic_semicolon',
+  'arabic_question_mark', 'kana_fullstop', 'kana_openingbracket',
+  'kana_closingbracket', 'kana_comma', 'kana_conjunctive', 'kana_middledot',
+  'greek_accentdieresis', 'greek_horizbar', 'hebrew_doublelowline',
+]);
+// Unicode keysyms ('U0441', or 'U+0441' as GDK spells them) that layouts report
+// for letters and vowel signs that have no keysym name.
+const UNICODE_KEYSYM = /^U\+?([0-9A-Fa-f]{4,6})$/;
+
+// A letter or a combining mark of a script other than Latin (Indic layouts put
+// vowel signs on the letter keys); Common and Inherited are punctuation, digits
+// and marks of no script of their own.
+function isNonLatinChar(char) {
+  if (!/[\p{L}\p{M}]/u.test(char)) return false;
+  return !/[\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(char);
+}
+
+function isNonLatinLetter(key) {
+  const name = String(key).toLowerCase();
+  if (NON_LATIN_PREFIXES.some((prefix) => name.startsWith(prefix))) {
+    return !PUNCTUATION_NAMES.has(name);
+  }
+  const match = UNICODE_KEYSYM.exec(String(key));
+  if (!match) return false;
+  const code = Number.parseInt(match[1], 16);
+  if (code > 0x10ffff) return false;
+  return isNonLatinChar(String.fromCodePoint(code));
+}
+
+// `latinFree`: the active layout has no Latin letters at all (Russian, Thai, Arabic,
+// ...; see layoutLacksLatin). Its keys have nothing to protect, and its Shift level
+// often holds ASCII punctuation on a letter key (Thai Shift+Z is `parenleft`), so
+// Ctrl+Shift+Z must still be the Z key: every key of a letter keycode falls back.
+export function latinKey(keycode, key, latinFree = false) {
   if (isAsciiLetter(key)) return key.toLowerCase();
-  return LETTER_KEYCODES.get(keycode) ?? String(key ?? '').toLowerCase();
+  const letter = LETTER_KEYCODES.get(keycode);
+  const noKey = key === undefined || key === null || key === '';
+  if (letter !== undefined && (latinFree || noKey || isNonLatinLetter(key))) {
+    return letter;
+  }
+  return String(key ?? '').toLowerCase();
+}
+
+// Base layouts (xkb names, the part of an input source id before '+') without Latin
+// letters, and the variants of them that add Latin ones (Serbian latin, Indian
+// English, ...). An input method source ('ibus:...') keeps a Latin layout under it.
+const LATIN_FREE_LAYOUTS = new Set([
+  'ru', 'ua', 'bg', 'by', 'rs', 'mk', 'kz', 'kg', 'mn', 'tj', 'ge', 'am', 'gr', 'il',
+  'ara', 'ir', 'af', 'th', 'la', 'kh', 'mm', 'np', 'in', 'bd', 'lk', 'pk', 'mv', 'et',
+  'kr', 'tm', 'uz', 'az', 'iq', 'sy', 'eg', 'ma', 'dz', 'tn', 'ly', 'sa', 'ye', 'bt',
+]);
+const LATIN_VARIANT = /^(latin|latinunicode|latinyz|latinunicodeyz|eng|us|ku|ku_f|ku_alt|qwerty)$/i;
+
+export function layoutLacksLatin(sourceId) {
+  if (typeof sourceId !== 'string' || sourceId === '') return false;
+  const [base, variant] = sourceId.split('+');
+  if (!LATIN_FREE_LAYOUTS.has(base.toLowerCase())) return false;
+  return !(variant !== undefined && LATIN_VARIANT.test(variant));
 }
 
 // ---- conditions -----------------------------------------------------------
@@ -162,7 +233,7 @@ export function commandFor(press, ctx) {
   const mode = ctx.mode ?? 'browse';
   if (press.super || mode === 'menu') return null;
   if (MODIFIER_KEYS.has(String(press.key ?? '').toLowerCase())) return null;
-  const latin = latinKey(press.keycode, press.key);
+  const latin = latinKey(press.keycode, press.key, press.latinFree === true);
   if (mode === 'preview') return modeCommand(PREVIEW, latin);
   if (mode === 'rename') return modeCommand(RENAME, latin);
   return browseCommand(press, latin, ctx);
