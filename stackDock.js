@@ -97,6 +97,7 @@ function roleOf(dock, item) {
   if (item === dock._recentsIcon) return 'recents';
   if (item === dock._trashIcon) return 'trash';
   if (item._folderStack) return item._folderStack.isDownloads ? 'downloads' : 'stack';
+  if (item._dockLink) return 'link';
   if (item._minimizedTile) return 'tile';
   if (item._mountType) return 'mount';
   return 'stack';

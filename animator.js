@@ -597,6 +597,8 @@ export let Animator = class {
 
     // minimized-window tiles draw a window clone over the renderer
     icon._minimizedTile?.sync(icon);
+    // web links draw their host-letter badge over it
+    icon._linkBadge?.sync(icon);
   }
 
   // The renderer of `icon`: its image, size, slot and label.

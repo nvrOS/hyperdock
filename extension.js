@@ -142,6 +142,8 @@ const REACTIONS = Object.freeze({
   'downloads-stack-group': ['folder_stacks_setup', 'layout', 'animate_refresh'],
   'downloads-path': ['folder_stacks_setup', 'layout', 'animate_refresh'],
   'folder-stacks': ['folder_stacks_setup', 'layout', 'animate_refresh'],
+  'dock-links': ['layout', 'animate_refresh'],
+  'dock-links-fetch-titles': ['layout', 'animate_refresh'],
   'downloads-stack-view': ['folder_stacks_setup', 'layout', 'animate_refresh'],
   'downloads-stack-sort': ['folder_stacks_setup', 'layout', 'animate_refresh'],
   'downloads-stack-display': [
@@ -455,6 +457,8 @@ export default class HyperdockExt extends Extension {
     this._unloadConfig();
     this._updateContrast(true);
     this._updateFileDrops(true);
+    this._linkMeta?.destroy();
+    this._linkMeta = null;
 
     this._showMainOverviewDash(true);
 

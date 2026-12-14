@@ -149,6 +149,12 @@ check(
   'dock order: separator, mounts, Recents, Downloads, other stacks, tiles, Trash'
 );
 check(same(clusterOrder(order).slice(4, 6), [1, 7]), 'stacks keep the order the folder-stacks setting gave them');
+const withLinks = ['trash', 'link', 'tile', 'stack', 'link', 'separator'];
+check(
+  same(clusterOrder(withLinks).map((i) => withLinks[i]), ['separator', 'stack', 'link', 'link', 'tile', 'trash']),
+  'links stand after the stacks and before the tiles and the Trash'
+);
+check(same(clusterOrder(withLinks).slice(2, 4), [1, 4]), 'links keep the order the dock-links setting gave them');
 check(same(clusterOrder(['stack', 'mystery']), [0, 1]), 'an unknown role counts as a stack');
 check(same(clusterOrder([]), []), 'nothing to order');
 

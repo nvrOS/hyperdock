@@ -51,12 +51,24 @@ const { module } = await importWithStubs('launcherEntry.js', {
 | `stack_pile_check.js` | the pile renderer (`apps/stack-pile.js`): PNG output, nothing clipped, missing files fall back to cards |
 | `app_grid_pile_selection_check.js`, `app_grid_pile_layout_check.js`, `app_first_seen_check.js` | the apps icon's pile: which apps (counts, pinned/running/helper exclusions, ordering), where the icons lie (deterministic, inside the plate), when an app was first seen installed (upgrades never make it new) |
 | `stack_selection_check.js`, `stack_hotkeys_check.js`, `stack_clipboard_check.js`, `unique_name_check.js`, `undo_log_check.js`, `drop_classify_check.js`, `web_links_check.js`, `drop_slot_check.js`, `folder_stack_entries_check.js`, `stack_menu_model_check.js` | stack dropdown interactions ([STACK_INTERACTIONS.md](STACK_INTERACTIONS.md)): selection and keyboard navigation, the layout-independent hotkey map, Nautilus clipboard payloads, collision-safe names, the undo log, what a drop carries and where it lands on the dock, web-link normalisation, folder-stacks edits, the context menu contents |
+| `dock_link_entries_check.js`, `page_meta_check.js` | the `dock-links` setting (which entries render, labels and host badges, insert/dedupe/edit/remove that never rewrite what the dock does not understand) and the opt-in fetch's reading of a page (title, icon address, relative address resolution) |
 | `desktop_escape_check.js` | `.desktop` value/Exec escaping, round-tripped through the real keyfile and shell parsers for hostile paths |
 | `geometry_check.js` | `isInRect` / `isOverlapRect` / distance helpers behind hit-testing and intellihide |
 | `timer_check.js`, `window_tracker_check.js`, `compat_baseline_check.js` | timer hardening, window tracking lifecycle, Shell compatibility layer |
 
 Layout sizing and the separator invariant (#2) ship their checks with the change that
 introduces them, as `tests/<name>_check.js`: the runner picks them up with no wiring.
+
+## Nested-shell scenarios (dock links)
+
+`D2DA_STACKS_SCENARIO=stackint-links,stackint-links-fetch tools/stacks-shell.sh` runs two
+scenarios in the isolated nested shell (`linkScenarios.js`, registered in `probeScenarios.js`):
+`stackint-links` renders the `dock-links` setting, clicks and right-clicks its items with a virtual
+pointer (stub default browser and document viewer from the launcher record what opened), edits and
+removes entries and adds links from Firefox- and Chrome-style payloads; `stackint-links-fetch`
+serves a page from a local test server and asserts that `dock-links-fetch-titles` off makes no
+request and on fetches the title and icon of an untitled link only. Screenshots go to
+`stacks-out/shots`. Not run in CI (it needs the Shell and takes about a minute).
 
 ## Visual regression
 

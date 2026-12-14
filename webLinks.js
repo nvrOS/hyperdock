@@ -3,7 +3,8 @@
 // Web links dropped onto the dock, as pure functions (no gi:// imports) so
 // tests/web_links_check.js runs them under plain gjs. dropClassify.js decides
 // WHAT was dropped from the payloads of a drag; this module reads the links
-// out of those payloads, normalises them and keeps the list of dock links.
+// out of those payloads and normalises them (dockLinkEntries.js edits the
+// setting that holds the dock's links).
 //
 // Payload sources, in order of preference (a link found twice keeps its first
 // position and adopts the first non-empty title):
@@ -28,7 +29,6 @@
 //     the scheme and host are lower-cased, internationalised hosts stay as
 //     given. A bare host needs a dot and a last label that starts with a
 //     letter, so 'file.txt' passes but '1.2.3', 'localhost' and 'a@b.com' do not.
-//   * addLink and removeLink always return a new array.
 //   * A title that is already set is never replaced by a later one.
 
 import { parseUriList } from './stackClipboard.js';
@@ -60,7 +60,7 @@ const lowerAscii = (text) => text.replace(/[A-Z]+/g, (s) => s.toLowerCase());
 
 // A title as a dock label: whitespace collapsed, trimmed, at most TITLE_MAX
 // characters (code points, so an emoji is never cut in half).
-function cleanTitle(text) {
+export function cleanTitle(text) {
   if (typeof text !== 'string') return '';
   const collapsed = text.replace(/\s+/g, ' ').trim();
   // 2 UTF-16 units per code point at most, so the slice holds enough
@@ -121,14 +121,23 @@ export function linkKey(url) {
   return noFragment.slice(0, query).replace(/\/+$/, '') + noFragment.slice(query);
 }
 
+// The host of an http(s) URL as the browser takes it (after the LAST '@' of
+// the authority, as urlFromParts does), without 'www.'; '' for anything else.
+export function hostOf(url) {
+  const match = /^https?:\/\/([^/?#]*)/i.exec(typeof url === 'string' ? url : '');
+  if (match === null) return '';
+  const authority = match[1];
+  const { host } = splitPort(authority.slice(authority.lastIndexOf('@') + 1));
+  return host.replace(/^www\./i, '');
+}
+
 // The label of a dock link: its title, else its host without 'www.', else the
 // URL itself.
 export function urlTitle(link) {
   const title = cleanTitle(link?.title);
   if (title !== '') return title;
   const url = typeof link?.url === 'string' ? link.url : '';
-  const match = /^https?:\/\/(?:[^/?#@]*@)?(\[[^\]]*\]|[^/?#:]*)/i.exec(url);
-  const host = match ? match[1].replace(/^www\./i, '') : '';
+  const host = hostOf(url);
   return host === '' ? url : host;
 }
 
@@ -320,30 +329,4 @@ export function linksFromTexts(texts) {
 // The links a drag carries: payloads is { [mimetype]: string | Uint8Array }.
 export function linksFromPayloads(payloads) {
   return linksFromTexts(payloadTexts(payloads));
-}
-
-// ---- the dock's list of links -------------------------------------------
-
-// A new list with `link` added: a link whose key is already there keeps its
-// place and only fills an empty (or blank) title. A link that is no http(s) URL changes
-// nothing.
-export function addLink(links, link) {
-  const list = Array.isArray(links) ? [...links] : [];
-  const url = normalizeUrl(link?.url);
-  if (url === null) return list;
-  const title = cleanTitle(link.title);
-  const key = linkKey(url);
-  const index = list.findIndex((known) => linkKey(known?.url) === key);
-  if (index < 0) return [...list, { url, title }];
-  if (cleanTitle(list[index].title) === '' && title !== '') {
-    list[index] = { ...list[index], title };
-  }
-  return list;
-}
-
-export function removeLink(links, key) {
-  const wanted = linkKey(key);
-  return (Array.isArray(links) ? links : []).filter(
-    (link) => linkKey(link?.url) !== wanted
-  );
 }

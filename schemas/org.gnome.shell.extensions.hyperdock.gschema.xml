@@ -257,6 +257,16 @@
         <summary>Folder stacks</summary>
         <description>JSON array of extra folders shown as stacks next to Downloads: "path" or {"path", "title", "icon", "view", "sort", "display", "group"}; view: fan|grid|list|automatic, sort: date-modified|name|date-added|date-created|kind, display: folder|stack, group: none|date|kind</description>
     </key>
+    <key type="s" name="dock-links">
+        <default>"[]"</default>
+        <summary>Links on the dock</summary>
+        <description>JSON array of web pages and files pinned to the dock after the stacks, in dock order: {"kind": "url", "url": "https://...", "title": "optional"} or {"kind": "file", "path": "/absolute/path", "title": "optional"}. Entries the dock does not understand are skipped and never rewritten.</description>
+    </key>
+    <key type="b" name="dock-links-fetch-titles">
+        <default>false</default>
+        <summary>Fetch titles and icons of web links</summary>
+        <description>Privacy: when on, a web link on the dock that has no title of its own is fetched once over the network (the page and its icon are requested from the site the link points to, which learns your address and time) and shows the page title and icon. Off by default; when off the dock never contacts any site.</description>
+    </key>
     <key type="i" name="downloads-stack-view">
         <default>0</default>
         <summary>Downloads stack view</summary>

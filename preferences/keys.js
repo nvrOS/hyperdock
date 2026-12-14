@@ -279,6 +279,14 @@ export const SettingsKeys = (patch) => {
       default_value: [],
       widget_type: 'json_array',
     },
+    'dock-links': {
+      default_value: [],
+      widget_type: 'json_array',
+    },
+    'dock-links-fetch-titles': {
+      default_value: false,
+      widget_type: 'switch',
+    },
     'downloads-stack-view': {
       default_value: 0,
       widget_type: 'dropdown',

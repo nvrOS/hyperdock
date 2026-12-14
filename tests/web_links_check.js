@@ -4,13 +4,11 @@
 // Exits 1 on failure.
 import { createChecker } from './harness.js';
 import {
-  addLink,
   decodeMozUrl,
   linkKey,
   linksFromPayloads,
   normalizeUrl,
   payloadTexts,
-  removeLink,
   urlTitle,
 } from '../webLinks.js';
 
@@ -771,132 +769,6 @@ check(
   );
 }
 
-// ---- addLink / removeLink ---------------------------------------------------------------
-{
-  const start = [link('https://a.example/', 'A')];
-  const frozen = Object.freeze([Object.freeze({ ...start[0] })]);
-  const added = addLink(frozen, link('https://b.example/', 'B'));
-  check(
-    same(added, [
-      link('https://a.example/', 'A'),
-      link('https://b.example/', 'B'),
-    ]),
-    'a new link is appended'
-  );
-  check(
-    added !== frozen && frozen.length === 1,
-    'addLink returns a new array and leaves the input alone'
-  );
-  const again = addLink(start, link('HTTPS://A.example', 'Other'));
-  check(
-    same(again, [link('https://a.example/', 'A')]),
-    'the same key keeps its place and its title'
-  );
-  check(
-    again !== start,
-    'addLink returns a new array even when nothing is added'
-  );
-  const filled = addLink(
-    [link('https://a.example/', ''), link('https://b.example/', 'B')],
-    link('https://a.example/#top', 'Late title')
-  );
-  check(
-    same(filled, [
-      link('https://a.example/', 'Late title'),
-      link('https://b.example/', 'B'),
-    ]),
-    'an empty title adopts a better one, keeping the position'
-  );
-  check(
-    same(
-      addLink([link('https://a.example/', '')], link('https://a.example/', '')),
-      [link('https://a.example/', '')]
-    ),
-    'an empty title stays empty when nothing better comes'
-  );
-  check(
-    same(addLink([], link('example.com/x', '  A   B ')), [
-      link('https://example.com/x', 'A B'),
-    ]),
-    'the added link is normalised and its title cleaned'
-  );
-  check(
-    same(addLink([], link('javascript:alert(1)', 'x')), []),
-    'a hostile link is not added'
-  );
-  check(
-    same(addLink([], undefined), []) && same(addLink([], {}), []),
-    'a missing link is not added'
-  );
-  check(
-    same(addLink(undefined, link('https://a.example/')), [
-      link('https://a.example/'),
-    ]),
-    'a missing list starts a new one'
-  );
-  check(
-    same(addLink([null, 7], link('https://a.example/')), [
-      null,
-      7,
-      link('https://a.example/'),
-    ]),
-    'garbage already in the list is left alone'
-  );
-  let list = [];
-  for (let i = 0; i < 50; i += 1)
-    list = addLink(list, link(`https://a.example/${i % 10}`));
-  check(list.length === 10, 'fifty additions of ten pages leave ten links');
-}
-{
-  const list = Object.freeze([
-    link('https://a.example/', 'A'),
-    link('https://b.example/x/', 'B'),
-    link('https://c.example/', 'C'),
-  ]);
-  const removed = removeLink(list, linkKey('https://b.example/x'));
-  check(
-    same(removed, [
-      link('https://a.example/', 'A'),
-      link('https://c.example/', 'C'),
-    ]),
-    'removeLink removes by key'
-  );
-  check(
-    removed !== list && list.length === 3,
-    'removeLink returns a new array and leaves the input alone'
-  );
-  check(
-    same(removeLink(list, 'https://B.example/x#frag'), [
-      link('https://a.example/', 'A'),
-      link('https://c.example/', 'C'),
-    ]),
-    'a URL works as the key too'
-  );
-  check(
-    same(removeLink(list, 'https://zzz.example/'), list) &&
-      removeLink(list, 'x') !== list,
-    'an unknown key removes nothing, still a new array'
-  );
-  check(
-    same(removeLink(undefined, 'x'), []) &&
-      same(
-        removeLink([null, link('https://a.example/')], 'https://a.example/'),
-        [null]
-      ),
-    'garbage input does not throw'
-  );
-  check(
-    same(
-      removeLink(
-        [link('https://a.example/'), link('https://a.example/#x')],
-        'https://a.example/'
-      ),
-      []
-    ),
-    'every link with that key goes'
-  );
-}
-
 // ---- hardening: boundaries and rules the mutation run found unchecked --------------
 check(
   normalizeUrl('http://:80/x') === null && normalizeUrl('https://:8080') === null,
@@ -1018,19 +890,11 @@ check(
   ),
   'a backslash URL in prose or a uri-list is no link'
 );
-check(
-  same(addLink([], link('https://evil.example\\@good.example/', 'x')), []),
-  'addLink ignores a backslash URL'
-);
 
 // ---- scheme names that are members of Object.prototype ----------------------
 for (const scheme of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
   const url = `${scheme}://example.com/x`;
   check(normalizeUrl(url) === null, `normalizeUrl rejects the scheme ${scheme}`);
-  check(
-    same(addLink([], link(url, 'x')), []),
-    `addLink ignores the scheme ${scheme}`
-  );
 }
 check(
   same(
@@ -1075,39 +939,6 @@ check(
     same(linksFromPayloads({ 'text/plain': `${slash} ${bare}` }), [link(slash), link(bare)]),
     'dedupe keeps both query variants'
   );
-  const list = addLink(addLink([], link(slash, 'S')), link(bare, 'B'));
-  check(list.length === 2, 'addLink keeps both query variants');
-  check(
-    same(removeLink(list, slash), [link(bare, 'B')]) &&
-      same(removeLink(list, bare), [link(slash, 'S')]),
-    'removeLink removes only the query variant it names'
-  );
 }
-
-// ---- addLink adopts a title for a link without a usable one --------------------
-check(
-  same(addLink([{ url: 'https://a.example/' }], link('https://a.example/', 'New')), [
-    link('https://a.example/', 'New'),
-  ]),
-  'a link with an omitted title adopts the supplied one'
-);
-check(
-  same(addLink([link('https://a.example/', '   ')], link('https://a.example/', 'New')), [
-    link('https://a.example/', 'New'),
-  ]),
-  'a link with a whitespace-only title adopts the supplied one'
-);
-check(
-  same(addLink([link('https://a.example/', 'Old')], link('https://a.example/', 'New')), [
-    link('https://a.example/', 'Old'),
-  ]),
-  'a link with a title keeps it'
-);
-check(
-  same(addLink([{ url: 'https://a.example/' }], link('https://a.example/', '  ')), [
-    { url: 'https://a.example/' },
-  ]),
-  'a blank supplied title changes nothing'
-);
 
 finish();

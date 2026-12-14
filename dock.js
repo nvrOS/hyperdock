@@ -25,6 +25,7 @@ import { live } from './probe.js';
 import { get_distance_sqr, get_distance, isInRect, isOverlapRect } from './utils.js';
 import { syncOpenAtLogin, hideOpenAtLogin } from './openAtLogin.js';
 import { orderExtraIcons, syncFolderStacks, syncRecentsStack } from './stackDock.js';
+import { syncDockLinks } from './webLinkDock.js';
 import { computeIconMetrics } from './iconMetrics.js';
 import {
   filterDashRunningApps,
@@ -248,6 +249,8 @@ export let Dock = GObject.registerClass(
         this._trashIcon = null;
         this._recentsIcon = null;
         this._folderIcons = null;
+        this._linkItems = null;
+        this._dockLinksRaw = undefined;
       }
     }
 
@@ -260,6 +263,8 @@ export let Dock = GObject.registerClass(
       this._trashIcon = null;
       this._recentsIcon = null;
       this._folderIcons = null;
+      this._linkItems = null;
+      this._dockLinksRaw = undefined;
       this._needsLayout = true;
       this.relayout(true);
       this._beginAnimation();
@@ -1294,6 +1299,7 @@ export let Dock = GObject.registerClass(
       this._syncMountIcons();
       syncRecentsStack(this);
       syncFolderStacks(this);
+      syncDockLinks(this);
       this._syncTrashIcon();
       // minimized-window tiles, between the stacks and the Trash
       this._minimizedTiles = syncMinimizedTiles(this, this._minimizedTiles);

@@ -9,6 +9,14 @@
 #   D2DA_STACKS_OUT   where the log and PNGs go (default ./stacks-out)
 #   D2DA_STACKS_ONLY  comma list of steps (views, batches, group, recents); default all
 #   D2DA_STACKS_SCENARIO  scenario list (default stacks)
+#   D2DA_STACKS_BIG   1: fill Downloads and Screenshots with a few hundred files, long
+#                     names and real full-size PNGs instead of the small fixture
+#                     (tools/stacks-fixture.py); D2DA_STACKS_DOWNLOADS / _SCREENSHOTS
+#                     set the counts
+#   D2DA_STACKS_POSITION  dock-location: 0 bottom (default), 1 left, 2 right, 3 top
+#   D2DA_STACKS_TIMEOUT   seconds to wait for the scenario (default 240)
+#   D2DA_STACKS_MONITOR   virtual monitor WxH (default 1200x800)
+#   D2DA_STACKS_SORT      sort of the Screenshots stack: date-added (default) or date-modified
 # Isolation as in tools/visual-shell.sh: private D-Bus session, in-memory GSettings,
 # a scratch XDG_DATA_HOME and fixture folders; the user's dconf is never written.
 # A stub `xdg-open` first in PATH records what the dock opens.
@@ -19,15 +27,16 @@
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${D2DA_STACKS_OUT:-$REPO/stacks-out}
 
-if [ -z "$D2DA_STACKS_INNER" ]; then
-	mkdir -p "$OUT"
-	D2DA_STACKS_INNER=1 exec dbus-run-session -- "$0" "$@" 2>"$OUT/bus.log"
-fi
+export NESTED_SHELL_GEOMETRY=${D2DA_STACKS_MONITOR:-1200x800}
+. "$(dirname "$0")/nested-shell-env.sh"
+[ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"
 
 UUID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['uuid'])" "$REPO/metadata.json")
 WORK=$(mktemp -d)
 DATA=$WORK/data
 LOG=$OUT/shell.log
+nested_shell_isolate "$WORK"
+nested_shell_install_fixture "$DATA"
 mkdir -p "$DATA/gnome-shell/extensions" "$DATA/applications" "$DATA/icons-fixture" \
 	"$WORK/bin" "$WORK/Downloads" "$WORK/Pictures/Screenshots" "$OUT/shots"
 : >"$LOG"
@@ -66,8 +75,31 @@ Terminal=false
 EOF
 done
 
+# default handlers that record what the dock links open (scenario stackint-links):
+# a browser for http(s) and a viewer for PDFs and PNGs
+for stub in browser:x-scheme-handler/http\;x-scheme-handler/https viewer:application/pdf\;image/png; do
+	cat >"$DATA/applications/d2da-stub-${stub%%:*}.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=D2DA stub ${stub%%:*}
+Exec=sh -c 'echo "\$0" >>"$OPENED"' %u
+MimeType=${stub#*:};
+Terminal=false
+NoDisplay=true
+EOF
+done
+cat >"$DATA/applications/mimeapps.list" <<EOF
+[Default Applications]
+x-scheme-handler/http=d2da-stub-browser.desktop
+x-scheme-handler/https=d2da-stub-browser.desktop
+application/pdf=d2da-stub-viewer.desktop
+image/png=d2da-stub-viewer.desktop
+EOF
+
 # fixtures: 42 downloads over several weeks, and 12 screenshots over two days
-python3 - "$WORK" <<'EOF'
+[ -n "$D2DA_STACKS_BIG" ] && python3 "$REPO/tools/stacks-fixture.py" "$WORK" \
+	--downloads "${D2DA_STACKS_DOWNLOADS:-1200}" --screenshots "${D2DA_STACKS_SCREENSHOTS:-700}"
+[ -z "$D2DA_STACKS_BIG" ] && python3 - "$WORK" <<'EOF'
 import os, sys, time
 work = sys.argv[1]
 now = time.time()
@@ -86,33 +118,23 @@ for i in range(12):
     make(os.path.join(work, 'Pictures', 'Screenshots', 'Screenshot from 2026-10-%02d 10-%02d-00.png' % (30 - i // 6, i)), i / 20)
 EOF
 
-XDG_DATA_HOME=$DATA PATH="$WORK/bin:$PATH" \
-	D2DA_STACKS_OPENED=$OPENED D2DA_STACKS_VIEWS=${D2DA_STACKS_VIEWS:-} \
+nested_shell_start "$LOG" PATH="$WORK/bin:$PATH" \
+	D2DA_STACKS_OPENED="$OPENED" D2DA_STACKS_VIEWS="${D2DA_STACKS_VIEWS:-}" \
 	D2DA_STACKS_FAVORITES=d2da-visual-terminal.desktop,d2da-visual-files.desktop \
 	D2DA_STACKS_RECENTS=d2da-stack-recent-calc.desktop,d2da-stack-recent-editor.desktop,d2da-stack-recent-settings.desktop \
-	D2DA_STACKS_ONLY=${D2DA_STACKS_ONLY:-} \
-	D2DA_PROBE=1 D2DA_PROBE_SCENARIO=${D2DA_STACKS_SCENARIO:-stacks} D2DA_PROBE_SHOTS=$OUT/shots \
+	D2DA_STACKS_ONLY="${D2DA_STACKS_ONLY:-}" \
+	D2DA_PROBE=1 D2DA_PROBE_SCENARIO="${D2DA_STACKS_SCENARIO:-stacks}" D2DA_PROBE_SHOTS="$OUT/shots" \
 	GSETTINGS_BACKEND=memory \
-	D2DA_SMOKE_SETTINGS="downloads-icon=true downloads-path='$WORK/Downloads' trash-icon=true file-drops=true max-recent-items=0 recent-apps-count=20 folder-stacks='[{\"path\":\"$WORK/Pictures/Screenshots\",\"icon\":\"folder-pictures\",\"view\":\"grid\",\"sort\":\"date-added\"}]'" \
-	gnome-shell --headless --no-x11 --virtual-monitor 1200x800 >>"$LOG" 2>&1 &
-SHELL_PID=$!
-
-i=0
-until gnome-extensions list >/dev/null 2>&1; do
-	i=$((i + 1))
-	if [ $i -gt 60 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
-		echo "FAIL: gnome-shell did not start (see $LOG)"
-		exit 2
-	fi
-	sleep 0.5
-done
+	D2DA_SMOKE_SETTINGS="dock-location=${D2DA_STACKS_POSITION:-0} downloads-icon=true downloads-path='$WORK/Downloads' trash-icon=true file-drops=false max-recent-items=0 recent-apps-count=20 folder-stacks='[{\"path\":\"$WORK/Pictures/Screenshots\",\"icon\":\"folder-pictures\",\"view\":\"grid\",\"sort\":\"${D2DA_STACKS_SORT:-date-added}\"}]'"
+nested_shell_wait_ready || exit 2
 gnome-extensions enable "$UUID"
 
 want=$(echo "${D2DA_STACKS_SCENARIO:-stacks}" | tr ',' '\n' | grep -c .)
 i=0
 while [ "$(grep -c 'd2da-probe-scenario .*"done":true' "$LOG")" -lt "$want" ]; do
 	i=$((i + 1))
-	if [ $i -gt 240 ] || ! kill -0 "$SHELL_PID" 2>/dev/null; then
+	if [ $i -gt "${D2DA_STACKS_TIMEOUT:-240}" ] || ! nested_shell_alive "$SHELL_PID"; then
+		nested_shell_check_crash
 		echo "FAIL: scenario did not finish (see $LOG)"
 		exit 1
 	fi

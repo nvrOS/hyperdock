@@ -189,8 +189,9 @@ export function groupItems(items, mode, { now = new Date(), sort = 'date-added' 
 
 // Roles of the dock items that follow the Shell's separator, in the order they
 // stand: mounted volumes, then ONE group of Recents, Downloads, the other
-// stacks (Screenshots, ...), minimized-window tiles and the Trash.
-const CLUSTER_ROLES = ['separator', 'mount', 'recents', 'downloads', 'stack', 'tile', 'trash'];
+// stacks (Screenshots, ...), web and file links (dock-links), minimized-window
+// tiles and the Trash.
+const CLUSTER_ROLES = ['separator', 'mount', 'recents', 'downloads', 'stack', 'link', 'tile', 'trash'];
 
 export function clusterRank(role) {
   const rank = CLUSTER_ROLES.indexOf(role);

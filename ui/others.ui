@@ -340,6 +340,18 @@
           </object>
         </child>
         <child>
+          <object class="AdwActionRow">
+            <property name="title" translatable="yes">Fetch Link Titles</property>
+            <property name="subtitle" translatable="yes">Web links on the dock that have no title get the page's title and icon. Contacts each site once (it learns your address); off means the dock never connects to any site.</property>
+            <property name="activatable-widget">dock-links-fetch-titles</property>
+            <child>
+              <object class="GtkSwitch" id="dock-links-fetch-titles">
+                <property name="valign">center</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
           <object class="AdwActionRow" id="downloads-folder-row">
             <property name="visible">true</property>
             <property name="title" translatable="yes"/>
