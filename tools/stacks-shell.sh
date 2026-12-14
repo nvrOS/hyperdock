@@ -27,7 +27,7 @@
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${D2DA_STACKS_OUT:-$REPO/stacks-out}
 
-NESTED_SHELL_GEOMETRY=${D2DA_STACKS_MONITOR:-1200x800}
+export NESTED_SHELL_GEOMETRY=${D2DA_STACKS_MONITOR:-1200x800}
 . "$(dirname "$0")/nested-shell-env.sh"
 [ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"
 
@@ -106,6 +106,8 @@ nested_shell_start "$LOG" PATH="$WORK/bin:$PATH" \
 	GSETTINGS_BACKEND=memory \
 	D2DA_SMOKE_SETTINGS="dock-location=${D2DA_STACKS_POSITION:-0} downloads-icon=true downloads-path='$WORK/Downloads' trash-icon=true file-drops=false max-recent-items=0 recent-apps-count=20 folder-stacks='[{\"path\":\"$WORK/Pictures/Screenshots\",\"icon\":\"folder-pictures\",\"view\":\"grid\",\"sort\":\"${D2DA_STACKS_SORT:-date-added}\"}]'"
 nested_shell_wait_ready || exit 2
+gnome-extensions enable "$UUID"
+
 want=$(echo "${D2DA_STACKS_SCENARIO:-stacks}" | tr ',' '\n' | grep -c .)
 i=0
 while [ "$(grep -c 'd2da-probe-scenario .*"done":true' "$LOG")" -lt "$want" ]; do

@@ -36,6 +36,7 @@ GOLDEN=$REPO/tests/visual/golden/dock-default.png
 HELPER_UUID=d2da-visual-helper@test.local
 FAVORITES=${D2DA_VISUAL_FAVORITES:-d2da-visual-terminal.desktop,d2da-visual-files.desktop,d2da-visual-calc.desktop,d2da-visual-editor.desktop,d2da-visual-settings.desktop}
 
+export NESTED_SHELL_GEOMETRY=${D2DA_VISUAL_MONITOR:-1200x800}
 . "$(dirname "$0")/nested-shell-env.sh"
 [ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"
 
@@ -46,6 +47,7 @@ SHOTS=$WORK/shots
 LOG=$OUT/shell.log
 nested_shell_isolate "$WORK"
 nested_shell_install_fixture "$DATA"
+nested_shell_fixture_apps_only "$WORK"  # the pile and Recents would otherwise show this machine's apps
 mkdir -p "$OUT" "$DATA/gnome-shell/extensions" "$DATA/applications" "$DATA/icons-fixture" "$SHOTS"
 : >"$LOG"
 

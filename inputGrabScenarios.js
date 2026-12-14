@@ -239,6 +239,11 @@ export async function inputGrabScenario(ext, h) {
   await h.closeOverview();
   await h.sleep(3000);
   const d = pointerFor(dock, h);
+  // the virtual pointer starts in the top-left corner, which is the hot corner: its first move
+  // would show the overview under the first popover and turn the first tap of Super into a hide
+  await d.park();
+  await h.sleep(1500);
+  await h.closeOverview();
   const k = keyboardFor(h);
   h.check(S, 'two input sources are configured', Keyboard.getInputSourceManager().inputSources && Object.keys(Keyboard.getInputSourceManager().inputSources).length === 2, { source: sourceId() });
 
