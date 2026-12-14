@@ -312,6 +312,25 @@ export default class HyperdockExt extends Extension {
   }
 
   enable() {
+    // the Shell's rebase (see disable()) can also enable an instance that is already running
+    if (this._enabled) return;
+    this._enabled = true;
+    try {
+      this._setUp();
+    } catch (err) {
+      // A setup that threw must not leave the instance marked enabled: a later enable() would
+      // return early and never retry. disable() clears the flag first, then undoes what it can
+      // of the partial setup (it may stop at the first piece that was never built).
+      try {
+        this.disable();
+      } catch (rollbackErr) {
+        console.error('d2da: enable rollback', rollbackErr);
+      }
+      throw err;
+    }
+  }
+
+  _setUp() {
     // Use UUID to avoid conflicting with other instances of this extensions (multi user setup)
     if (!this.uuid) {
       this.uuid = GLib.get_user_name();
@@ -412,6 +431,13 @@ export default class HyperdockExt extends Extension {
   }
 
   disable() {
+    // The Shell can call disable() on an instance that is already disabled: its extension "rebase"
+    // (extensionSystem._callExtensionDisable) disables the later extensions and awaits each re-enable,
+    // and a second enabled-extensions change in that window disables the same instance again. A throw
+    // here puts the extension into the Shell's sticky ERROR state.
+    if (!this._enabled) return;
+    this._enabled = false;
+
     const probeTimers = {
       loop: this._timer,
       hi: this._hiTimer,
@@ -451,10 +477,10 @@ export default class HyperdockExt extends Extension {
     this.windowTracker?.destroy();
     this.windowTracker = null;
 
-    this.integrations.disable();
+    this.integrations?.disable();
     this.integrations = null;
 
-    this.services.disable();
+    this.services?.disable();
     this.services = null;
     this._lastServicesUpdate = 0;
 
@@ -468,7 +494,7 @@ export default class HyperdockExt extends Extension {
     this._loTimer = null;
     this._diagnosticTimer = null;
 
-    this._style.unloadAll();
+    this._style?.unloadAll();
     this._style = null;
 
     delete this.icon_theme;
@@ -1054,9 +1080,9 @@ export default class HyperdockExt extends Extension {
 
   _removeEvents() {
     Main.wm.removeKeybinding('toggle-autohide-shortcut');
-    this._appSystem.disconnectObject(this);
+    this._appSystem?.disconnectObject(this);
     this._appSystem = null;
-    this._appFavorites.disconnectObject(this);
+    this._appFavorites?.disconnectObject(this);
     this._appFavorites = null;
     Main.extensionManager.disconnectObject(this);
     Main.overview.disconnectObject(this);

@@ -24,11 +24,12 @@ import {
 
 import { DockPosition } from './dock.js';
 import { indicatorBand, indicatorShift, outward } from './iconGeometry.js';
+import { releaseSubMenus } from './menuRelease.js';
 
 // gap between the visible icon and the running indicator, share of the slot
 const INDICATOR_GAP = 0.06;
 
-class DockItemMenu extends PopupMenu.PopupMenu {
+export class DockItemMenu extends PopupMenu.PopupMenu {
   constructor(sourceActor, side = St.Side.TOP, params = {}) {
     if (Clutter.get_default_text_direction() === Clutter.TextDirection.RTL) {
       if (side === St.Side.LEFT) side = St.Side.RIGHT;
@@ -138,6 +139,7 @@ class DockItemMenu extends PopupMenu.PopupMenu {
       dialog.close();
       dialog.destroy();
     }
+    releaseSubMenus(this);
     super.destroy();
   }
 }
