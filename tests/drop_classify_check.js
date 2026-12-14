@@ -230,15 +230,46 @@ check(
   check(got.text === '/home/u/a.txt', 'the plain text is reported');
 }
 {
+  // The browser-anchor attack: a web page offers an anchor with a file: href. The
+  // browser's markers next to the file URIs mean the drag is not from a file manager.
+  const anchor = (extra) => ({
+    'text/uri-list': utf8('file:///home/u/Documents\n'),
+    'text/plain': utf8('file:///home/u/Documents'),
+    ...extra,
+  });
+  for (const [mime, value] of [
+    ['text/x-moz-url', utf16('file:///home/u/Documents\nDocuments')],
+    ['_NETSCAPE_URL', 'file:///home/u/Documents\nDocuments'],
+    ['text/html', utf8('<a href="file:///home/u/Documents">x</a>')],
+  ]) {
+    const got = classifyPayload(anchor({ [mime]: value }));
+    check(got.kind !== 'files', `file URIs next to ${mime} are not files`);
+    check(same(got.uris, []), `...and carry no file URIs (${mime})`);
+  }
   const got = classifyPayload({
     'text/uri-list': utf8('file:///home/u/a.txt\n'),
-    'text/plain': utf8('file:///home/u/a.txt'),
     'text/html': utf8('<a href="https://example.com/">x</a>'),
   });
-  check(
-    got.kind === 'files',
-    'file payloads beat a link in the html (bytes decode too)'
-  );
+  check(got.kind !== 'files', 'a link in the html does not make file URIs files');
+  // the protocol decodes payloads of non-file drags only, so the markers may be
+  // known from the announced formats alone
+  for (const marker of ['text/x-moz-url', '_NETSCAPE_URL', 'text/html', 'chromium/x-renderer-taint', 'Text/HTML;charset=utf-8']) {
+    const got = classifyPayload({ 'text/uri-list': utf8('file:///home/u/Documents\n') }, ['text/uri-list', marker]);
+    check(got.kind !== 'files' && same(got.uris, []), `file URIs with the announced format ${marker} are not files`);
+  }
+  const plain = classifyPayload({ 'text/uri-list': utf8('file:///home/u/a.txt\n') }, ['text/uri-list', 'text/plain', 'x-special/gnome-icon-list']);
+  check(plain.kind === 'files', 'announced formats of a file manager keep files');
+  for (const marker of ['application/x-moz-file', 'text/_moz_htmlcontext', 'application/x-moz-custom-clipdata', 'chromium/x-web-custom-data']) {
+    check(classifyPayload({ 'text/uri-list': utf8('file:///home/u/a.txt\n') }, ['text/uri-list', marker]).kind !== 'files', `the browser-internal format ${marker} alone blocks files`);
+  }
+  check(classifyPayload({ 'text/uri-list': utf8('file:///home/u/a.txt\n') }, undefined).kind === 'files', 'no formats list is allowed');
+  check(classifyPayload({ 'text/uri-list': utf8('file:///home/u/a.txt\n') }, 'text/html').kind === 'files', 'formats that are a plain string are ignored');
+  check(classifyPayload({ 'text/uri-list': utf8('file:///home/u/a.txt\n') }, new Set(['text/html'])).kind !== 'files', 'formats may be any iterable, a Set too');
+  // a marker that is only a payload key, with no formats list (payloadTexts drops it)
+  for (const key of ['chromium/x-renderer-taint', 'application/x-moz-file']) {
+    check(classifyPayload({ 'text/uri-list': utf8('file:///home/u/a.txt\n'), [key]: '' }).kind !== 'files', `${key} as a payload key alone blocks files`);
+  }
+  check(classifyPayload({ 'text/uri-list': utf8('file:///home/u/a.txt\n'), 'text/html': null }).kind !== 'files', 'a text/html key with a null payload still blocks files');
 }
 check(
   same(

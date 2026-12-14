@@ -352,7 +352,7 @@ The helper's `Gtk.DropTargetAsync` formats widen to `text/uri-list`, `Gdk.FileLi
 {"accepted": N}  {"leave": N}  {"ready": true}                   unchanged
 ```
 
-`payloads` is filled only for non-file drags and capped (64 KiB x-moz-url, 256 KiB html and plain, 16 MiB image). The Shell decodes base64 with `GLib.base64_decode`, turns the Firefox payload into text with `webLinks.decodeMozUrl` and calls `dropClassify.classifyPayload` (11.6). The `peek` message is untested with real Chrome, Firefox and Nautilus (caveat).
+`payloads` is filled only for non-file drags and capped (64 KiB x-moz-url, 256 KiB html and plain, 16 MiB image). The Shell decodes base64 with `GLib.base64_decode`, turns the Firefox payload into text with `webLinks.decodeMozUrl` and calls `dropClassify.classifyPayload(payloads, formats)` (11.6) with the message's `formats` list too: a payload may be missing (file drags carry none, big ones are capped) while its format name still betrays a browser drag. The `peek` message is untested with real Chrome, Firefox and Nautilus (caveat), and so is the browser-marker rule of 11.6: against a page in WebKitGTK (Epiphany), which may offer none of the markers, and against file managers that announce `text/x-moz-url` or `_NETSCAPE_URL` themselves for plain file drags (Nemo, Caja, Qt programs such as Dolphin may; unverified): only a manual test with those programs settles it, and a refused file manager drag is the price of the rule.
 
 ### 6.6 Feedback while dragging (S9-S13)
 
@@ -515,17 +515,19 @@ Rules (decided; do not re-litigate in the implementation):
 The map is layout independent: Ctrl+C must work in the Russian layout. The glue converts a Clutter key event to a `press`:
 
 ```js
-// press: { key, keycode, ctrl, shift, alt, super, text }
+// press: { key, keycode, ctrl, shift, alt, super, text, latinFree? }
 //   key      Clutter.keyval_name(event.get_key_symbol()), e.g. 'c', 'Cyrillic_es', 'Delete', 'Return', 'space'
 //   keycode  event.get_key_code() (the xkb keycode, evdev code + 8: the same physical key in every layout)
 //   text     String.fromCodePoint(Clutter.keysym_to_unicode(event.get_key_symbol())) or '' (the typed character)
-export function latinKey(keycode, key)   // 'c' for keycode 54 whatever the layout; key lower-cased when the keycode is not a letter
+//   latinFree  true when the active input source is a layout without Latin letters (layoutLacksLatin(Main.inputSourceManager.currentSource?.id)): its Shift level is often ASCII punctuation on a letter key (Thai Shift+Z reads parenleft), so every key of a letter keycode falls back to the QWERTY letter; absent or false keeps the rule below
+export function layoutLacksLatin(sourceId)   // 'ru', 'th', 'ara+...' -> true; 'us', 'us+dvorak', 'rs+latin', 'ibus:...' -> false
+export function latinKey(keycode, key, latinFree = false)   // the printed ASCII letter, else (non-Latin letter or mark, or no key) the QWERTY letter of the keycode, else the key lower-cased
 export function commandFor(press, ctx)   // -> { command, ...args } | null
 ```
 
 `ctx = { mode, stack: { kind: 'folder'|'recents', writable }, hasSelection, clipboardHasFiles }` with `mode` one of `'browse'` (default), `'preview'` (Quick Look open), `'rename'` (inline rename entry open), `'menu'` (a context menu open).
 
-`latinKey`: when `key` is a single ASCII letter the result is that letter lower-cased (Dvorak and Colemak keep their printed letters, GTK's rule); only when the layout produces no ASCII letter (Cyrillic, Greek, ...) is the letter looked up in a fixed table of the xkb keycodes of the letters on a QWERTY board (Q=24 W=25 E=26 R=27 T=28 Y=29 U=30 I=31 O=32 P=33 A=38 S=39 D=40 F=41 G=42 H=43 J=44 K=45 L=46 Z=52 X=53 C=54 V=55 B=56 N=57 M=58); any other keycode returns the lower-cased `key` (so `Delete`, `F2`, `space`, `Return` stay as they are).
+`latinKey`: when `key` is a single ASCII letter the result is that letter lower-cased (Dvorak and Colemak keep their printed letters, GTK's rule); only when the layout's key is a **letter of a non-Latin script** (a keysym named `Cyrillic_*`, `Ukrainian_*`, `Serbian_*`, `Macedonia_*`, `Byelorussian_*`, `Greek_*`, `hebrew_*`, `Arabic_*`, `Farsi_*`, `Armenian_*`, `Georgian_*`, `Thai_*`, `Sinh_*`, `Hangul*`, `kana_*`, `Katakana`, `Hiragana`, except the names of punctuation such as `Armenian_full_stop`, `kana_comma` or `Arabic_question_mark`; or a Unicode keysym `UXXXX` or `U+XXXX` of a letter or combining mark that is not Latin, Common or Inherited, which is how Indic layouts spell vowel signs on letter keys) or when the layout reports no key at all is the letter looked up in a fixed table of the xkb keycodes of the letters on a QWERTY board (Q=24 W=25 E=26 R=27 T=28 Y=29 U=30 I=31 O=32 P=33 A=38 S=39 D=40 F=41 G=42 H=43 J=44 K=45 L=46 Z=52 X=53 C=54 V=55 B=56 N=57 M=58); every other key returns the lower-cased `key` unchanged, so `Delete`, `F2`, `space`, `Return` stay as they are and punctuation on a Latin layout is never remapped (Dvorak `;` sits on keycode 52 and Bepo `.` on keycode 55: neither is Ctrl+Z or Ctrl+V; an accented Latin letter such as `eacute` is not remapped either).
 
 `commandFor` returns `null` (the caller propagates the event, never consumes it) for: any press with `super`; presses of modifier keys themselves (`Shift_L`, `Shift_R`, `Control_L`, `Control_R`, `Alt_L`, `Alt_R`, `Meta_L`, `Meta_R`, `Super_L`, `Super_R`, `ISO_Level3_Shift`, `ISO_Level5_Shift`, `ISO_Next_Group`, `ISO_Prev_Group`, `Mode_switch`, `Caps_Lock`, `Num_Lock`, `Scroll_Lock`, `Hyper_L`, `Hyper_R`); everything when `mode` is `'menu'`. So the layout switch (Super+Space, Alt+Shift, Ctrl+Shift, Caps Lock) and a tap of Super reach the Shell untouched.
 
@@ -599,7 +601,7 @@ export class UndoLog {
   canUndo(); canRedo()
   undo()                // -> a plan to execute, or null
   redo()
-  settle(plan, ok, actualItems?)   // the caller reports whether the plan ran; a failed plan is dropped from the log; on success `actualItems` ([{from,to}], what really happened) replaces the items of the plan's entry, so a redo that renamed a destination is undone against the real path
+  settle(plan, ok, actualItems?)   // the caller reports whether the plan ran (a plan is `{ id, seq, dir: 'undo'|'redo', op, items }`, `seq` numbering the plans issued for the entry; a plan whose entry is no longer waiting where the plan left it or was handed out again since, because an undo and a redo overlapped, an undo was repeated or a push cleared the redo stack, is stale and ignored); a failed plan is dropped from the log; on success `actualItems` ([{from,to}], what really happened, in the shape of the plan that ran) replaces the items of the plan's entry (an undo plan's items are inverted back into the entry's shape first; an undone `copy` or `mkdir` keeps its entry, the inverse being a trash of the created path), so a redo that renamed a destination is undone against the real path and an undo that restored `a.png` as `a 2.png` is redone from `a 2.png`
   clear()
   describe(entry)       // 'Moved 3 items to Trash' for the toast
 }
@@ -611,7 +613,7 @@ export class UndoLog {
 
 ```js
 // dropClassify.js
-export function classifyPayload(payloads)   // payloads: { [mimetype]: string | Uint8Array } -> { kind, uris, links, text }
+export function classifyPayload(payloads, formats = [])   // payloads: { [mimetype]: string | Uint8Array }; formats: every mimetype the drag offered -> { kind, uris, links, text }
 export function classifyFile(uri, info)     // info: { isDir, contentType, isLocal } -> 'folder' | 'app' | 'image' | 'file' | 'remote'
 export function dropActionFor(kind, target) // target: 'stack' | 'trash' | 'app' | 'dock' | 'mount' -> 'move-or-copy' | 'trash' | 'open-with' | 'add-folder' | 'add-favorite' | 'add-link' | 'add-file' | 'refuse'
 
@@ -625,7 +627,7 @@ export function addLink(links, link)       // new array; existing key keeps its 
 export function removeLink(links, key)
 ```
 
-`classifyPayload` kinds, first match wins: `files` (a `text/uri-list` or `x-special/gnome-copied-files` whose every line is a `file://` URI; a `text/plain` of file URIs is only `text`, a web page controls text/plain and must not gain authority over trash or move), `url` (`text/x-moz-url`, `_NETSCAPE_URL`, or a `text/uri-list`/`text/plain` with http(s) URLs only), `text-url` (`text/plain` or `text/html` whose text contains a URL), `image` (only an `image/*` payload), `text` (any other text), `none`. `links` carries `{url, title}` objects (title '' when unknown); `uris` the `file://` URIs; `text` the plain text. Preference for the title: `text/x-moz-url` second line, `_NETSCAPE_URL` second line, the text of the first `<a href="...">...</a>` of `text/html` whose href equals the URL, then ''. `text/uri-list` with several http URLs yields several links. Titles are trimmed, whitespace-collapsed and capped at 120 characters.
+`classifyPayload` kinds, first match wins: `files` (a `text/uri-list` or `x-special/gnome-copied-files` whose every line is a `file://` URI, and the drag offers none of the browser markers `text/x-moz-url`, `_NETSCAPE_URL`, `text/html`, `chromium/x-renderer-taint`, or any format starting `application/x-moz-`, `text/_moz_`, `text/x-moz-` or `chromium/`, whether in the payloads or only in the `formats` list; a `text/plain` of file URIs is only `text`, a web page controls text/plain and must not gain authority over trash or move), `url` (`text/x-moz-url`, `_NETSCAPE_URL`, or a `text/uri-list`/`text/plain` with http(s) URLs only), `text-url` (`text/plain` or `text/html` whose text contains a URL), `image` (only an `image/*` payload), `text` (any other text), `none`. `links` carries `{url, title}` objects (title '' when unknown); `uris` the `file://` URIs; `text` the plain text. Preference for the title: `text/x-moz-url` second line, `_NETSCAPE_URL` second line, the text of the first `<a href="...">...</a>` of `text/html` whose href equals the URL, then ''. `text/uri-list` with several http URLs yields several links. Titles are trimmed, whitespace-collapsed and capped at 120 characters.
 `classifyFile`: `isLocal` false -> `remote` (checked first, so a remote image, folder or launcher is never trashed or pinned); then `isDir` -> `folder`; `contentType` `application/x-desktop` or a name ending `.desktop` -> `app`; `image/*` -> `image`; `isLocal` false -> `remote`; else `file`.
 `dropActionFor(kind, target)` is the whole decision table below as a pure function (the table is repeated in `tests/drop_classify_check.js`).
 `normalizeUrl`: trims; lower-cases scheme and host; removes the default port (80 for http, 443 for https); drops a lone trailing `/` of an empty path only when the input had no path; keeps path, query and fragment verbatim; a bare `host.tld/path` (a dot, no spaces, no scheme) gets `https://`; `javascript:`, `data:`, `file:`, `vbscript:`, any other scheme (compared explicitly, never through an object lookup: `constructor://x` is not a link), relative and empty input return `null`; **a backslash anywhere makes the input invalid** (browsers read `\` as `/`, so `https://evil.example\@good.example/` would show one host and open another); internationalised hosts are left as given. `linkKey(url)`: the normalized URL without the fragment and with the trailing slashes of the **path** removed (the query is kept verbatim: `?path=/` and `?path=` are two links). `addLink` fills a missing, empty or whitespace-only title (judged as `urlTitle` does) from the link being added and never replaces a real title. `urlTitle({url, title})`: the title, else the host without a leading `www.`, else the URL.
@@ -690,7 +692,7 @@ These are now behaviour covered by the checks; wave-1 code relies on them.
 - **folderStackEntries**: `addFolder`, `removeFolder` and `moveFolder` return the same array when nothing changes; garbage entries are kept and never match; `addFolder` stores the path as given.
 - **stackMenuModel**: `ctx.kind` is ignored; Set as Wallpaper is enabled only for `count === 1`; `inTrash` swaps Move to Trash for Delete Permanently (`deletePermanently`); there is no Redo entry; the background Open in Files is `showInFiles` with no accel; every Sort/Group/View child has a boolean `checked`.
 
-**Known open findings (ticket [#78](https://github.com/alex-mextner/hyperdock/issues/78)):** a `text/uri-list` of file URIs next to browser markers is still classified as `files` (a web page can offer a file href); `latinKey` falls back to the keycode table for any non-letter key (Dvorak `;`, Bepo `.`); `settle` cannot tell an undo plan from a redo plan. Fix them before glue uses the modules; the contract text of 11.2, 11.5 and 11.6 changes with them.
+**Review findings of ticket [#78](https://github.com/alex-mextner/hyperdock/issues/78) (fixed, covered by checks):** a drag whose `text/uri-list` of file URIs comes with browser markers (`text/x-moz-url`, `_NETSCAPE_URL`, `text/html`, `chromium/x-renderer-taint`, in the payloads or in the offered `formats`) is never `files` (a web page controls every payload and could offer a file href; real downloads dragged out of a browser panel are refused too, the price of not trusting a page); `latinKey` falls back to the keycode table only for letters of a non-Latin script (every key of a layout without Latin letters, see `layoutLacksLatin`); `settle` knows the direction of a plan (`dir`), inverts an undo plan's actual items and ignores a stale plan.
 
 ## 12. Tests, settings and proofs
 
