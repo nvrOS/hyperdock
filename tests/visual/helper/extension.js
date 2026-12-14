@@ -16,6 +16,27 @@ export default class VisualHelper extends Extension {
       console.error('d2da-shot: D2DA_SHOT_DIR is not set');
       return;
     }
+    // Every write below goes to the settings: only on the in-memory backend (nested_shell_start forces it), never a dconf-backed shell.
+    if (GLib.getenv('GSETTINGS_BACKEND') !== 'memory') {
+      console.error('d2da-shot: GSETTINGS_BACKEND is not memory, refusing to write settings');
+      return;
+    }
+    // The desktop theme is part of the picture: Ubuntu's schema overrides pick Yaru icons on a desktop, the CI container
+    // has only Adwaita. Pin both so the golden is the same wherever it is rendered.
+    const ui = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+    ui.set_string('icon-theme', 'Adwaita');
+    ui.set_string('gtk-theme', 'Adwaita');
+    ui.set_string('cursor-theme', 'Adwaita');
+    ui.set_string('color-scheme', 'default');
+    ui.set_string('accent-color', 'blue');
+    // and the wallpaper: a desktop has Ubuntu's, the container none; a flat colour (what the container renders) is the same everywhere
+    const background = new Gio.Settings({ schema_id: 'org.gnome.desktop.background' });
+    background.set_string('picture-uri', '');
+    background.set_string('picture-uri-dark', '');
+    background.set_string('picture-options', 'none');
+    background.set_string('color-shading-type', 'solid');
+    background.set_string('primary-color', '#222226');
+    background.set_string('secondary-color', '#222226');
     const favorites = (GLib.getenv('D2DA_SHOT_FAVORITES') ?? '').split(',').filter(Boolean);
     if (favorites.length) {
       new Gio.Settings({ schema_id: 'org.gnome.shell' }).set_strv('favorite-apps', favorites);

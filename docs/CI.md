@@ -66,6 +66,12 @@ stage. `tools/visual_compare.py` crops the dock region and compares it with
 `tests/visual/golden/dock-default.png`: a pixel differs beyond 12 per RGB channel, the run fails
 beyond 0.2% differing pixels and writes `visual-out/diff.png` with the differences in red.
 
+The picture is the same on a desktop and in the container (checked: 0 of 35200 pixels differ on both against one golden). Three
+things used to differ and are now pinned: the apps installed on the machine (`nested_shell_fixture_apps_only` leaves only the
+fixture launchers, so the apps-icon pile shows the nine dots and Recents shows no host apps), the icon theme (Ubuntu's schema
+override picks Yaru, the container has Adwaita: the helper extension sets `Adwaita`), and the wallpaper (Ubuntu's on a desktop, none
+in the container: the helper extension sets a flat `#222226`). The pile itself is covered by `tools/app-grid-pile-shell.sh`.
+
 The golden is rendered by llvmpipe inside the `ubuntu:26.04` container, so regenerate it there,
 review the image, and commit it with the change that moved the dock:
 
@@ -98,8 +104,10 @@ with the real `monitors.xml` attached to the report. It guarantees:
   Checked on this machine (`core_pattern` pipes to apport): 16 deliberate shell SIGSEGVs with `ulimit -c 0` left `/var/crash` unchanged.
 - **Private XDG dirs.** Config, cache, data, state and runtime dirs are temporary. mutter loads `$XDG_CONFIG_HOME/monitors.xml`,
   so the real one is never read. `GNOME_SHELL_SLOWDOWN` is unset. `smoke-shell.sh` copies the installed extension (with its
-  compiled schemas) into the temporary data dir; `D2DA_SMOKE_REAL_DCONF=1` is the one mode that keeps the real config and data
-  dirs, and says so.
+  compiled schemas) into the temporary data dir. There is no mode that keeps the real config and data dirs: a nested shell's own
+  `dconf-service` would write `~/.config/dconf/user`, and the shell does write settings (hyperdock#103). `nested_shell_isolate`
+  refuses a second argument and `smoke-shell.sh` exits 2 when `D2DA_SMOKE_REAL_DCONF` is set (anything but empty or `0`). The shell
+  always gets `GSETTINGS_BACKEND=memory` from `nested_shell_start` (last on the command line); any inherited `GSETTINGS_BACKEND` and `DCONF_PROFILE` are unset.
 - **The real desktop is out of reach.** `WAYLAND_DISPLAY`, `DISPLAY`, `XAUTHORITY` and `SSH_AUTH_SOCK` are unset and `HOME` is a
   temporary dir (the app-grid script reads the real usage scores through `$NESTED_SHELL_REAL_HOME`). `nested_shell_session` puts
   session-bus service files in front of the system ones: `org.gnome.Nautilus` is a recording fake (each `MoveURIs`, `CopyURIs`,
@@ -116,7 +124,8 @@ with the real `monitors.xml` attached to the report. It guarantees:
 ```sh
 . "$(dirname "$0")/nested-shell-env.sh"
 [ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"   # re-runs under dbus-run-session
-nested_shell_isolate "$WORK"            # WORK=$(mktemp -d)
+WORK=$(mktemp -d "$NESTED_SHELL_SESSION_DIR/work.XXXXXX")   # inside the session dir: a cancelled run removes it
+nested_shell_isolate "$WORK"
 nested_shell_install_fixture "$WORK/data"
 nested_shell_start "$LOG" GSETTINGS_BACKEND=memory D2DA_PROBE=1    # VAR=VALUE go to the shell only; sets SHELL_PID
 nested_shell_wait_ready || exit 2       # D-Bus API up, fixture enabled; names a crash
@@ -126,6 +135,66 @@ nested_shell_wait_ready || exit 2       # D-Bus API up, fixture enabled; names a
 Measured on this machine (a client that binds `wl_seat` and calls `get_keyboard`, 10 runs each, core dumps off): the old setup
 crashed 10/10; isolated XDG dirs without the fixture crashed 3/3; the helper with the fixture crashed 0/10 (seat
 capabilities 0 before, 3 after).
+
+### Why the helper cannot reach the real bus
+
+`nested_shell_publish_environment` tells the bus where the shell will run (`UpdateActivationEnvironment` with `WAYLAND_DISPLAY`,
+`HOME` and the XDG dirs, all temporary). On the private `dbus-run-session` bus that is harmless. On the desktop's bus it is not:
+the desktop's `dbus-daemon` runs with `--systemd-activation` and forwards every update to the user's systemd manager as
+`SetEnvironment`, so `HOME` and `XDG_*` of every user service, timer and D-Bus-activated program point into a deleted temp dir
+until the next login.
+
+**How it leaked** ([#102](https://github.com/alex-mextner/hyperdock/issues/102)). The caller was not a nested shell but this
+file's own unit test: `tests/nested_shell_env_test.py` called `nested_shell_start` directly (fake `gnome-shell`, no
+`nested_shell_session`), the test process still carried the desktop's `DBUS_SESSION_BUS_ADDRESS`, and the helper ran
+`gdbus call --session`, which uses exactly that address. The temp dirs in the manager's environment were the test's
+`mkdtemp(prefix="d2da-nested-env-")` dirs, one per test run. Hours later the daily `ubuntu-tweak apply` (autoheal) read an empty
+dconf under the temp `XDG_CONFIG_HOME` but wrote through the real session bus, and replaced the user's `enabled-extensions` list.
+Replayed against a decoy bus started with `--systemd-activation` (a fake `org.freedesktop.systemd1` on it, nothing real
+involved): the committed test sent exactly those seven variables and the fake manager received them as `SetEnvironment`. A
+shell started on an inherited bus would pollute it too: libmutter-18 50.1 carries an `UpdateActivationEnvironment` call next to
+`org.gnome.SessionManager.Setenv` (source file `src/wayland/meta-wayland.c`, found with `strings`), for its own
+`WAYLAND_DISPLAY`.
+
+**How it is prevented** (`tests/nested_shell_bus_guard_test.py`, no nested shell needed):
+
+- `nested_shell_session` drops `DBUS_SESSION_BUS_ADDRESS` and the `DBUS_STARTER_*` variables (not `DBUS_SYSTEM_BUS_ADDRESS`: the system bus is outside this guard) before
+  `dbus-run-session` runs, so the inner stage sees no bus but its own. The desktop's address is kept only in
+  `NESTED_SHELL_REAL_BUS_ADDRESS`, to recognise and refuse it. The helper makes no systemd call at all.
+- `nested_shell_require_private_bus` makes `nested_shell_isolate`, `nested_shell_publish_environment`, `nested_shell_start` and
+  `nested_shell_wait_ready` print `REFUSED` and exit 2 unless the script is the inner stage of `nested_shell_session` and the
+  address is one `unix:path=` socket this user owns, after symlinks not the desktop's bus (the launcher's address,
+  `$XDG_RUNTIME_DIR/bus`, `/run/user/UID/bus`), not under `/run`, and under the session's own dir, which is made under `/tmp` (never
+  `$TMPDIR`), where the session's bus really is: `dbus-run-session` gets a copy of `session.conf`
+  listening on `unix:dir=<session dir>`, because before dbus 1.15.2 the stock `unix:tmpdir=/tmp` is an abstract socket the guard refuses. Abstract, `systemd:`, `tcp:`, address lists and percent escapes are refused.
+  `nested_shell_start` also refuses `DBUS_*`, `XDG_*`, `HOME` arguments and anything that is not `VAR=VALUE`, so a caller cannot swap the bus or the dirs under the shell.
+- The environment is published with `gdbus call --address <that private address>`, never `--session`, so the target is
+  explicit. The helper never runs `systemd-run` or `systemctl` (not even to stop its own scope: it has none), nor
+  `set-environment`, `import-environment` or `dbus-update-activation-environment`: `NoWayToTheDesktopTest` reads the helper and
+  every script under `tools/`, `tests/*.sh`, `.githooks` and `.github`, and fails on any of them; the same test injects each
+  forbidden call into a script and into a copy of the helper and checks that the scan fires. At run time the tests put
+  recording fakes for those tools first on `PATH` and assert no call.
+- **Nothing outlives the session (hyperdock#91, #44).** gvfs starts `wsdd` (WS-Discovery on the real LAN) when Files or a file
+  chooser runs. Two layers: gvfs, Tracker/LocalSearch, online accounts, evolution and avahi are not activatable on the private bus
+  (their service files are shadowed by `Exec=/bin/false` stubs, and `GIO_USE_VFS=local`, `GVFS_DISABLE_FUSE=1`), and the session
+  runs in its own session (`setsid`) with `NESTED_SHELL_SESSION_TAG=<session dir>` in its environment, which the bus daemon passes
+  on to everything it activates. When the session ends, or the launcher gets HUP/INT/QUIT/TERM, the launcher sends TERM to the process group, and TERM, after two seconds
+  KILL, to every process of this user whose environment carries the tag (found through
+  `/proc/*/environ`, readable only for our own processes). A daemon that daemonizes, leaves the group and the session is still
+  found. Not found: a process that deliberately clears its environment. Known cost: with the local VFS there is no `trash:///` backend, so the dock's Trash item always reads as empty in a nested shell and no scenario can exercise it; enabling gvfs's trash would expose the `.Trash-UID` folders of real mounted drives.
+- To test code that calls the helper's functions directly, run it as the inner stage on a dummy private bus (a bare socket in your
+  temp dir, `NESTED_SHELL_INNER=1`, `NESTED_SHELL_SESSION_DIR`, `NESTED_SHELL_REAL_BUS_ADDRESS`, and a recording `gdbus` first on
+  `PATH`), as `setUp` in `tests/nested_shell_env_test.py` does. Strip `DBUS_*` from the environment of any test subprocess.
+
+There is no helper mode that touches real state: `D2DA_SMOKE_REAL_DCONF` and the `real-user-config` argument of `nested_shell_isolate`
+are removed and refuse to run, and `nested_shell_start` refuses `HOME`, `XDG_*`, `DBUS_*`, `DCONF_PROFILE` and any `GSETTINGS_BACKEND` but
+`memory`. The one exception is outside the helper: `make test-shell`, `make test-shell2` and `make test-prefs` open a window for a human
+at the desktop and use the real `HOME` and dconf; they refuse (a `$(error)`, so `make -i`/`-k` cannot skip it, before installing anything)
+unless a person at the desktop opts in (README, "Human-only make targets"; a speed bump against accidents, not a boundary): agents and CI use `make smoke` and the `tools/*-shell.sh` scripts.
+
+Limits: only the session bus is private (the system bus, the host's logind session and system services stay reachable), and a
+SIGKILL of the launcher cannot be caught: a watchdog (own session, untagged) notices within a second, sends the session TERM, and after two
+seconds KILL, to the group and to every process carrying the tag.
 
 ## Git hooks
 

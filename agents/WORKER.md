@@ -15,7 +15,7 @@ Required reading before touching code: `agents/D2DA.md` §2 (architecture, esp. 
 |---|---|
 | W1 | **One card, one scope.** Edit only files in the card's *Scope*. Need another file? Stop and say so in the Report (`Scope request:`). No drive-by fixes, renames or reformatting. Never run `make pretty`/prettier on whole files. |
 | W2 | **Line numbers in D2DA are pinned to `f876684`** and drift after every commit. Locate code by symbol with `grep -n`, never by line number alone. |
-| W3 | Never edit `build/`, `node_modules/`, `.antigravitycli/`, `schemas/gschemas.compiled`. Never touch the user's dconf (`gsettings set`, `dconf write`). **Never run real-dconf smoke (`D2DA_SMOKE_REAL_DCONF=1`, G-real)** unless §4 Notes explicitly say `G-real: ALLOWED`. It toggles the user's `enabled-extensions` and runs on their live settings. |
+| W3 | Never edit `build/`, `node_modules/`, `.antigravitycli/`, `schemas/gschemas.compiled`. Never touch the user's dconf (`gsettings set`, `dconf write`). The real-dconf smoke mode (`D2DA_SMOKE_REAL_DCONF=1`, G-real) no longer exists: the script exits 2, a nested shell could write the user's `enabled-extensions`. Use `/usr/bin/gsettings` and `/usr/bin/dconf` by absolute path for reads, never a PATH-resolved one (a Homebrew `gsettings` writes a GKeyfile store the desktop never reads). |
 | W4 | **GNOME 50 is the only target.** No compatibility branches for older Shell/Mutter versions; use the GNOME 50 API directly. **No version sniffing** (G3). |
 | W5 | **No new Shell-private coupling** (`_foo` members of Shell objects, new monkeypatches, new expandos on Shell/Meta objects) unless the card says so. Once `compat.js` exists (R-14) private access goes only there. |
 | W6 | **Lifecycle (G1):** everything you create/connect in `enable()`/dock creation must be destroyed/disconnected in `disable()`/dock teardown. Prefer `connectObject(..., this)` + `disconnectObject(this)`. Reset `*Seq` timer handles you add. |
@@ -37,7 +37,7 @@ Required reading before touching code: `agents/D2DA.md` §2 (architecture, esp. 
    - `make check` (syntax of all shipped JS)
    - `make smoke` (installs, boots a headless nested shell, toggles the extension 5×, compares error signatures with `agents/smoke-baseline.txt`). A *GONE* signature that your task fixes is good — mention it.
    - The card's own **Verify** steps.
-   - Never run `make test-shell` yourself (it opens an interactive window and blocks).
+   - Never run `make test-shell`, `make test-shell2` or `make test-prefs` yourself, and never work around their refusal (they open a window on the user's real dconf; a card that says "Human: yes" is for the human).
 6. Fill in **Report** (§5), overwriting the previous one. Stop.
 
 ## 3. Tooling quick reference
@@ -46,7 +46,7 @@ Required reading before touching code: `agents/D2DA.md` §2 (architecture, esp. 
 |---|---|
 | `make check` | `node --check` parse of all shipped JS (until ESLint works, R-0b) |
 | `make smoke` | `make install` + `tools/smoke-shell.sh 5` (isolated: in-memory GSettings, only this extension, schema defaults) |
-| `D2DA_SMOKE_REAL_DCONF=1 D2DA_SMOKE_BASELINE=agents/smoke-baseline-real.txt tools/smoke-shell.sh 3` | Same with user's real settings + all their extensions (covers blur-my-shell / magic-lamp paths). Advisory. |
+| ~~`D2DA_SMOKE_REAL_DCONF=1 ... tools/smoke-shell.sh 3`~~ | Removed (hyperdock#103): the nested shell would run on the user's real dconf. |
 | `/tmp/d2da-smoke.log`, `/tmp/d2da-smoke.log.sig` | Full shell log / normalized error signatures of the last smoke run |
 | `grep -n 'symbol' file.js` | Locate code (D2DA line numbers drift) |
 | `../gnome-shell/` | GNOME Shell source tree (read directly, no resource extractio). Gnome versions are at branches gnome-45, gnome-46, and so on. |
@@ -207,14 +207,14 @@ Phase 2-5 cards are *stubs*: the Orchestrator expands a stub into a full card (s
 - **Fixes:** B-12, B-32, B-33.
 - **Scope:** `ui/tweaks.ui`, `prefs.js`, `preferences/prefKeys.js`.
 - **Do:** own `GtkAdjustment` for `pressure-sense-sensitivity`; populate monitor model **before** binding `preferred-monitor`; `changed::` updates widgets; preset loader: `scale` support, `JSON.parse` in try/catch, disconnect handlers on window close.
-- **Verify:** `make check`; `python3 tools/check-settings.py` (no shared adjustment); prefs open/close leaves `dconf dump /org/gnome/shell/extensions/hyperdock/` unchanged (Worker may *read* dconf).
+- **Verify:** `make check`; `python3 tools/check-settings.py` (no shared adjustment); prefs open/close leaves `/usr/bin/dconf dump /org/gnome/shell/extensions/hyperdock/` unchanged (Worker may *read* dconf).
 - **Human:** yes — `make test-prefs`.
 
 #### B-35 — NaN `clip` CRITICAL with blur-my-shell
 - **Fixes:** B-35.
 - **Scope:** `integrations.js`.
 - **Do:** find where NaN enters (likely `_background`/`renderArea`/`meta_background` size before first allocation in `bms_update_size`). Skip the update until all inputs are `Number.isFinite`.
-- **Verify:** `D2DA_SMOKE_REAL_DCONF=1 D2DA_SMOKE_BASELINE=agents/smoke-baseline-real.txt tools/smoke-shell.sh 3` shows the `'clip'` signature as GONE; `make smoke`.
+- **Verify:** `make smoke` (the real-dconf variant was removed, hyperdock#103; the `'clip'` signature is a blur-my-shell path that only the user's own session shows).
 - **Human:** yes — blur-my-shell dock blur still correct.
 
 ### Phase 2 — Lifecycle (stubs — expand before assigning)

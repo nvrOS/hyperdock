@@ -221,6 +221,13 @@ On a Dell XPS 13 (i5-6200U), CPU usage is about 50% with icon quality set to Hig
 
 Please be specific about the errors encountered, and attach screenshots if possible.
 
+## Human-only make targets
+
+`make test-shell`, `make test-shell2` and `make test-prefs` open a window on the real desktop and work on your real HOME and dconf
+(`~/.config/dconf/user`, `enabled-extensions`, the installed extension). They refuse unless you opt in for that one command:
+`D2DA_TEST_SHELL_REAL_DCONF=1 make test-shell`. Do not export it in a shell profile: every program started from that shell would inherit it.
+Tests and agents use `make smoke` and the `tools/*-shell.sh` scripts, which run on a private HOME, bus and in-memory settings.
+
 ## Testing Rig
 
 * Ubuntu 26.04 (GNOME 50, Wayland)
@@ -242,8 +249,11 @@ Hyperdock is a separate extension from upstream Dash2Dock Animated and no longer
 Disable the old extension, then carry your settings over:
 
 ```bash
-dconf dump /org/gnome/shell/extensions/dash2dock-lite/ \
-  | dconf load /org/gnome/shell/extensions/hyperdock/
+/usr/bin/dconf dump /org/gnome/shell/extensions/dash2dock-lite/ \
+  | /usr/bin/dconf load /org/gnome/shell/extensions/hyperdock/
 ```
+
+(`/usr/bin/dconf` by absolute path on purpose: a `dconf` or `gsettings` earlier on `PATH`, for example from Homebrew, can talk to a
+different backend than the desktop's.)
 
 `ubuntu-tweak apply` does this automatically.

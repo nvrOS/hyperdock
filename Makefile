@@ -1,6 +1,6 @@
 all: build install lint
 
-.PHONY: build install publish check-devkit check-install-dir test-shell test-shell2 check smoke lint check-settings test ci ci-fast hooks
+.PHONY: build install publish check-human check-devkit check-install-dir test-shell test-shell2 check smoke lint check-settings test ci ci-fast hooks
 
 RUNTIME_DIR ?= $(or $(XDG_RUNTIME_DIR),/run/user/$(shell id -u))
 # gnome-shell writes this at startup as a crash marker; if it is left behind
@@ -61,10 +61,20 @@ install-zip: check-install-dir
 	mkdir -p "$(EXT_DIR)/"
 	unzip -q hyperdock@alex-mextner.github.com.zip -d "$(EXT_DIR)/"
 
-test-prefs:
+test-prefs: check-human
 	gnome-extensions prefs hyperdock@alex-mextner.github.com
 
-test-shell: check-devkit install
+# test-shell, test-shell2 and test-prefs work on the REAL HOME and dconf. check-human is their first prerequisite and refuses with
+# $(error), which `make -i` and `make -k` cannot skip: nothing is installed or started then. A terminal does not prove a human
+# (agents run in tmux panes), so it needs an opt-in a person sets per command (README, "Human-only make targets"). This is a speed
+# bump against accidents, not a security boundary.
+.NOTPARALLEL: test-shell test-shell2 test-prefs
+check-human:
+	$(if $(filter 1,$(D2DA_TEST_SHELL_REAL_DCONF)),@:,$(error REFUSED: this target opens a window on the REAL desktop HOME and dconf (~/.config/dconf/user, enabled-extensions, the installed extension) and is for a person at the desktop. Agents use make smoke))
+
+# test-shell and test-shell2 are for a human at the desktop: the devkit window runs on the REAL HOME and dconf (the extension's
+# settings and enabled-extensions are written). Agents and CI use tools/*-shell.sh (nested-shell-env.sh), never these.
+test-shell: check-human check-devkit install
 	rm -f $(DISABLE_EXT_FLAG)
 	-env GNOME_SHELL_SLOWDOWN_FACTOR=1 \
 		MUTTER_DEBUG_DUMMY_MODE_SPECS=1200x800 \
@@ -72,7 +82,7 @@ test-shell: check-devkit install
 		dbus-run-session -- gnome-shell --devkit --wayland
 	rm -f $(DISABLE_EXT_FLAG)
 
-test-shell2: check-devkit install
+test-shell2: check-human check-devkit install
 	rm -f $(DISABLE_EXT_FLAG)
 	-env GNOME_SHELL_SLOWDOWN_FACTOR=2 \
 		MUTTER_DEBUG_DUMMY_MODE_SPECS=1200x800 \

@@ -25,7 +25,7 @@ apt-get install -y -qq --no-install-recommends \
 	gnome-shell gsettings-desktop-schemas adwaita-icon-theme \
 	dbus-daemon dbus-bin libglib2.0-bin python3-dbusmock \
 	libgl1-mesa-dri libegl-mesa0 mesa-libgallium \
-	make zip python3 ca-certificates >/dev/null
+	make zip python3 ca-certificates procps >/dev/null  # procps: a standalone kill, which nested-shell-env.sh needs to stop a session
 
 id "$USER_NAME" >/dev/null 2>&1 || useradd --create-home "$USER_NAME"
 rm -rf /work

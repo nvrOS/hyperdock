@@ -19,7 +19,7 @@
 | Shell versions | 45, 46, 47, 48, 49, 50 (`metadata.json`), ESM modules, no `session-modes` (disabled on lock screen ⇒ full disable/enable every lock) |
 | Settings schema | `org.gnome.shell.extensions.hyperdock` (97 keys) |
 | Size | ~9.6k LOC JS. Core: `dock.js` 1644, `extension.js` 1226, `animator.js` 1189, `services.js` 772 |
-| Install / run | `make install` → copy to `~/.local/share/gnome-shell/extensions/<uuid>`; `make test-shell` (nested `gnome-shell --devkit`; needs the `mutter-devkit` package for the viewer window, otherwise the shell runs headless) ; `make test-prefs` |
+| Install / run | `make install` → copy to `~/.local/share/gnome-shell/extensions/<uuid>`; `make test-shell` (HUMAN only, refuses for agents: `gnome-shell --devkit` on the user's real HOME and dconf; needs the `mutter-devkit` package for the viewer window, otherwise the shell runs headless) ; `make test-prefs` |
 | Release | `make publish` → `build/` → zip (**omits `themes/`** — bug T-4) |
 | Lint / tests | ESLint config is legacy `.eslintrc.yml` (broken with ESLint 9, no `sourceType: module`). No CI. In-shell self-test via `diagnostics.js` triggered through `msg-to-ext` **eval**. |
 
@@ -248,7 +248,7 @@ Everything here can break on a Shell release. **Goal: route all of it through on
 | B-32 | `prefs.js:236,369` + `prefKeys.js:262-266` | Replacing monitor dropdown model after binding likely resets `preferred-monitor` to 0 on every prefs open. [inference] |
 | B-33 | `prefs.js:294-354`, `prefKeys.js:182-219` | Presets: no `scale` case, color buttons don't refresh, handlers never disconnected; `changed::` doesn't update widgets (Reset looks broken); `JSON.parse` uncaught; `downloads-path` cleared before folder dialog. |
 | B-34 | `animator.js:1159-1187` | Bounce end resets `translation_y` only ⇒ left/right docks may keep an x offset. [verify] |
-| B-35 | `integrations.js:175-271 bms_update_size` [inference] | Every `enable()` logs `GLib-GObject-CRITICAL: value "nan" … for property 'clip'`. Seen only with the user's real dconf (blur-my-shell enabled), never in isolated smoke ⇒ likely a NaN geometry (`_background`/`renderArea`/`meta_background` size before first allocation) flowing into BMS's effect `clip` property. Reproduce: `D2DA_SMOKE_REAL_DCONF=1 tools/smoke-shell.sh`. Guard with `Number.isFinite` and skip until allocated. |
+| B-35 | `integrations.js:175-271 bms_update_size` [inference] | Every `enable()` logs `GLib-GObject-CRITICAL: value "nan" … for property 'clip'`. Seen only with the user's real dconf (blur-my-shell enabled), never in isolated smoke ⇒ likely a NaN geometry (`_background`/`renderArea`/`meta_background` size before first allocation) flowing into BMS's effect `clip` property. Reproduce: only in the user's own session with blur-my-shell enabled (the real-dconf smoke mode was removed, hyperdock#103). Guard with `Number.isFinite` and skip until allocated. |
 | B-36 | `services.js` `setupDownloads` / recents debounce [verified c84f252] | Recents and downloads debounces share one `_debounceCheckSeq` handle on `_loTimer`. `setupDownloads()` arms it first, so later recents re-arms run `checkDownloads` (and vice versa, depending on order) ⇒ one of the two checks is starved/replaced. | One handle per job (`_debounceDownloadsSeq`, `_debounceRecentsSeq`), both reset in `disable()`. R-8. |
 | B-37 | `style.js` CSS path / `Style.unloadAll` [verified 1b03ca7 audit] | Every shell instance (live session and nested smoke shell) writes and deletes the same `/tmp/<user>-custom-d2dl.css`. One instance's `disable()` deletes the file the other still uses ⇒ intermittent `Style.unloadAll` error signature in smoke (seen twice, then not reproduced), and a stale or missing stylesheet in the live session. | R-9d: per-instance path in `$XDG_RUNTIME_DIR` (or in-memory stylesheet); ignore G_IO_ERROR_NOT_FOUND on delete. |
 | B-38 | `dock.js _findIcons` [verified 30ae2d5 audit] | After `destroyDash()` (`dash = null`), the cached-icons branch reads `this.dash._box` ⇒ TypeError on the second call. Bounce frames no longer reach it (R-7a guard), but any late caller would. | `if (!this.dash) return [];` (or equivalent) before the cache check. R-7d. |
@@ -357,11 +357,11 @@ Effort: S ≤ 2h, M ≈ ½-1 day, L ≥ 2 days. Order within a phase = recommend
 ---
 
 ## 8. Validation checklist (per PR)
-- `make install` then `make test-shell` (nested, devkit) and on real session for X11/Wayland as relevant; `journalctl -f -o cat /usr/bin/gnome-shell` clean.
+- `make install` then, for a human at the desktop, `make test-shell` (devkit window on the real dconf; agents use `make smoke`) and on real session for X11/Wayland as relevant; `journalctl -f -o cat /usr/bin/gnome-shell` clean.
 - Lock/unlock 5× and toggle extension 20× → R-0a counts stable.
 - Dock positions: bottom/left/right/top × autohide on/off × dodge on/off × fullscreen app × overview.
-- Multi-monitor: preference 0/1, hotplug, scale 1/2 (`make test-shell2`).
-- Prefs: open/close without changing anything ⇒ `dconf dump /org/gnome/shell/extensions/hyperdock/` unchanged.
+- Multi-monitor: preference 0/1, hotplug, scale 1/2 (`make test-shell2`: human only, it runs on the user's real dconf).
+- Prefs: open/close without changing anything ⇒ `/usr/bin/dconf dump /org/gnome/shell/extensions/hyperdock/` unchanged.
 - `CHECKLIST.md` visual checks.
 
 ## 9. Agent workflow

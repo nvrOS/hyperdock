@@ -6,9 +6,12 @@ The shell is replaced by a fake `gnome-shell` on PATH, so nothing here needs GNO
 import os
 import re
 import shutil
+import signal
+import socket
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -59,9 +62,20 @@ FAKE_EXTENSIONS = """#!/bin/sh
 exit 1
 """
 FAKE_DBUS = """#!/bin/sh
-shift  # --
+while [ "$1" != -- ]; do shift; done; shift  # options, then --
+BUS=$NESTED_SHELL_SESSION_DIR/fake-bus  # a path socket inside the session dir, as the real bus config gives
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$BUS"
+DBUS_SESSION_BUS_ADDRESS="unix:path=$BUS,guid=00000000000000000000000000000000"
+export DBUS_SESSION_BUS_ADDRESS
 exec "$@"
 """
+
+
+def has_in_cmdline(pid, text):
+    try:
+        return text.encode() in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:  # it exited while we looked
+        return False
 
 
 def write_executable(path: Path, text: str) -> None:
@@ -71,18 +85,34 @@ def write_executable(path: Path, text: str) -> None:
 
 class NestedShellEnvTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="d2da-nested-env-"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="d2da-nested-env-", dir="/tmp"))  # not TMPDIR: a bus under /run is refused
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         write_executable(self.bin / "gnome-extensions", FAKE_EXTENSIONS)
         write_executable(self.bin / "dbus-run-session", FAKE_DBUS)
+        write_executable(self.bin / "gdbus", "#!/bin/sh\nexit 0\n")
+        # The private bus nested_shell_session would have started: a bare socket, nothing answers on it. The tests that call
+        # nested_shell_start directly run as the inner stage on it; nothing here may ever see the desktop's bus.
+        (self.tmp / "session").mkdir()
+        self.bus_socket = self.tmp / "session" / "private-bus"
+        bus = socket.socket(socket.AF_UNIX)
+        bus.bind(str(self.bus_socket))
+        self.addCleanup(bus.close)
+        self.session_env = {
+            "NESTED_SHELL_INNER": "1",
+            "NESTED_SHELL_SESSION_DIR": str(self.tmp / "session"),
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.bus_socket},guid=00000000000000000000000000000000",
+            "NESTED_SHELL_REAL_BUS_ADDRESS": f"unix:path={self.tmp}/desktop-bus",
+        }
         self.env = {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.startswith(("DBUS_", "NESTED_SHELL_"))},
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "FAKE_DUMP": str(self.tmp / "dump.txt"),
             "FAKE_ATTEMPTS": str(self.tmp / "attempts.txt"),
             "FAKE_ENABLED": str(self.tmp / "enabled.txt"),
             "FAKE_API_UP": "1",
+            "FAKE_BUS_SOCKET": str(self.bus_socket),
             "GNOME_SHELL_SLOWDOWN": "5",  # the parent had it set: the helper must drop it
             "XDG_CONFIG_HOME": "/real/config",
         }
@@ -90,7 +120,7 @@ class NestedShellEnvTest(unittest.TestCase):
     def sh(self, script: str, **extra) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["sh", "-c", f". {HELPER}\n{script}"],
-            env={**self.env, **extra},
+            env={**self.env, **self.session_env, **extra},
             capture_output=True,
             text=True,
             timeout=60,
@@ -199,7 +229,7 @@ cat "$NESTED_SHELL_NAUTILUS_LOG"
             f"[D-BUS Service]\nName=org.gnome.Nautilus\nExec=/bin/sh -c 'echo started >{marker}; sleep 5'\n"
         )
         real_env = {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.startswith(("DBUS_", "NESTED_SHELL_"))},
             "HOME": str(real_home),
             "XDG_DATA_HOME": str(real_home / ".local/share"),
             "WAYLAND_DISPLAY": "wayland-0",
@@ -238,12 +268,10 @@ echo "rc=$?"
         errored = self.readiness(FAKE_STATE="ERROR")
         write_executable(self.bin / "gnome-extensions", "#!/bin/sh\n[ \"$1\" = list ] && exit 0\nexit 1\n")
         missing = self.readiness()
-        skipped = self.sh("NESTED_SHELL_NO_FIXTURE=1\nnested_shell_wait_ready\necho rc=$?", FAKE_API_UP="1")
 
         for failed in (errored, missing):
             self.assertIn("rc=1", failed.stdout)
             self.assertIn("did not become ACTIVE", failed.stdout)
-        self.assertIn("rc=0", skipped.stdout)
 
     def test_activation_environment_is_published_before_the_shell_starts_and_escapes_odd_paths(self):
         order = self.tmp / "order.txt"
@@ -251,22 +279,204 @@ echo "rc=$?"
         write_executable(
             self.bin / "gnome-shell", f'#!/bin/sh\necho "gnome-shell" >>"{order}"\nexec sleep 30\n'
         )
-        odd = "/home/alex/team's config\\back"
-        script = f"""nested_shell_isolate {self.tmp}/work real-user-config
+        odd = self.tmp / "team's config\\back"
+        script = f"""nested_shell_isolate "{odd}"
 nested_shell_start {self.tmp}/shell.log
 sleep 1
 [ -n "$SHELL_PID" ] && ps -p "$SHELL_PID" >/dev/null && kill "$SHELL_PID"
 printf '%s' "$NESTED_SHELL_PUBLISHED" >{self.tmp}/published.txt
 """
-        result = self.sh(script, NESTED_SHELL_REAL_CONFIG_HOME=odd)
+        result = self.sh(script)
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         lines = order.read_text().splitlines()
         self.assertTrue(lines[0].startswith("gdbus call"), lines)  # published first
         self.assertIn("gnome-shell", lines)
         published = (self.tmp / "published.txt").read_text()
-        self.assertIn(r"'XDG_CONFIG_HOME': '/home/alex/team\'s config\\back'", published)
+        self.assertIn(r"'XDG_CONFIG_HOME': '" + f"{self.tmp}/team\\'s config\\\\back/config'", published)
         self.assertIn("'WAYLAND_DISPLAY': 'd2da-nested-", published)
+
+    def test_isolate_takes_the_work_dir_only_so_no_mode_can_keep_the_real_config(self):
+        for extra in ("real-user-config", "anything"):
+            with self.subTest(extra=extra):
+                result = self.sh(f"nested_shell_isolate {self.tmp}/work {extra}\necho survived")
+
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("REFUSED", result.stdout)
+                self.assertNotIn("survived", result.stdout)
+                self.assertFalse((self.tmp / "work").exists(), "refused, but it created the work dir")
+
+    def test_smoke_shell_refuses_the_removed_real_dconf_mode_and_the_live_database_is_untouched(self):
+        """#103: D2DA_SMOKE_REAL_DCONF=1 used to run the nested shell on ~/.config/dconf/user. It now exits 2 before anything starts."""
+        home = self.tmp / "real-home"
+        database = home / ".config/dconf/user"
+        database.parent.mkdir(parents=True)
+        database.write_bytes(b"live dconf database " * 100)
+        os.utime(database, (1_600_000_000, 1_600_000_000))
+        before = (database.read_bytes(), database.stat().st_mtime_ns)
+        write_executable(self.bin / "gnome-shell", f'#!/bin/sh\necho started >"{self.tmp}/shell-started"\n')
+        for value in ("1", "yes", "true"):
+            with self.subTest(value=value):
+                result = subprocess.run(
+                    ["sh", str(REPO / "tools/smoke-shell.sh")],
+                    env={**self.env, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "D2DA_SMOKE_REAL_DCONF": value},
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("REFUSED", result.stdout)
+                self.assertIn("~/.config/dconf/user", result.stdout)
+                self.assertFalse((self.tmp / "shell-started").exists(), "a shell was started")
+                self.assertEqual((database.read_bytes(), database.stat().st_mtime_ns), before)
+
+    @staticmethod
+    def survivors_with_tag(tag: bytes):
+        """Pids whose environment carries `tag` (a process of one nested session, whatever its name)."""
+        found = []
+        for pid in os.listdir("/proc"):
+            try:
+                if pid.isdigit() and tag in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                    found.append(pid)
+            except OSError:  # gone, or not ours
+                continue
+        return found
+
+    def contained_script(self, name, daemon, tail):
+        script = self.tmp / name
+        write_executable(
+            script,
+            f"""#!/bin/sh
+. {HELPER}
+[ -z "$NESTED_SHELL_INNER" ] && nested_shell_session {self.tmp}/{name}.bus "$0" "$@"
+nested_shell_isolate {self.tmp}/work
+echo "gio=$GIO_USE_VFS fuse=$GVFS_DISABLE_FUSE"
+{daemon}
+sleep 1
+for _p in /proc/[0-9]*/cmdline; do tr '\\0' ' ' <"$_p" 2>/dev/null | grep -q '[s]leep {self.stray}' && echo stray-running; done
+gdbus call --session --dest org.gtk.vfs.Daemon --object-path /org/gtk/vfs/Daemon \\
+	--method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1 && echo gvfs-started
+{tail}
+true
+""",
+        )
+        return script
+
+    @property
+    def stray(self):
+        return f"6000.{os.getpid()}"
+
+    def survivors(self):
+        return [pid for pid in os.listdir("/proc") if pid.isdigit() and has_in_cmdline(pid, self.stray)]
+
+    def wait_gone(self):
+        for _ in range(150):
+            if not self.survivors():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def run_contained(self, script, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DBUS_")}  # never the desktop's bus
+        return subprocess.run([str(script)], env={**env, **extra}, capture_output=True, text=True, timeout=120)
+
+    @unittest.skipUnless(shutil.which("dbus-run-session") and shutil.which("setsid"), "needs dbus-run-session and setsid")
+    def test_nothing_started_by_the_session_outlives_it_and_gvfs_cannot_start(self):
+        # a daemon that leaves the process group and the session on purpose (what gvfs's wsdd did)
+        script = self.contained_script("scope.sh", f"setsid sleep {self.stray} >/dev/null 2>&1 &", "")
+        result = self.run_contained(script)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("gio=local fuse=1", result.stdout)
+        self.assertIn("stray-running", result.stdout)  # it really existed while the session ran
+        self.assertNotIn("gvfs-started", result.stdout)
+        self.assertTrue(self.wait_gone(), "a process of the session outlived it")
+
+    @unittest.skipUnless(shutil.which("dbus-run-session") and shutil.which("setsid"), "needs dbus-run-session and setsid")
+    def test_no_process_of_the_session_is_left_not_even_its_bus(self):
+        script = self.contained_script("tagged.sh", f"setsid sleep {self.stray} >/dev/null 2>&1 &", 'echo "session=$NESTED_SHELL_SESSION_DIR"')
+        result = self.run_contained(script)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        session = re.search(r"^session=(\S+)$", result.stdout, re.M).group(1)
+        tag = f"NESTED_SHELL_SESSION_TAG={session}".encode()
+        self.assertEqual(self.survivors_with_tag(tag), [], "dbus-run-session, dbus-daemon or a service of the session is still running")
+
+    @unittest.skipUnless(shutil.which("dbus-run-session") and shutil.which("setsid"), "needs dbus-run-session and setsid")
+    def test_the_process_group_and_the_tag_both_stop_a_plain_background_daemon(self):
+        script = self.contained_script("group.sh", f"sleep {self.stray} >/dev/null 2>&1 &", "")
+        result = self.run_contained(script)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("stray-running", result.stdout)
+        self.assertTrue(self.wait_gone(), "a process of the session was left running")
+
+    @unittest.skipUnless(shutil.which("dbus-run-session") and shutil.which("setsid"), "needs dbus-run-session and setsid")
+    def test_cancelling_the_launcher_stops_the_session(self):
+        # TERM and INT as `kill` and ^C send them; HUP when the terminal or the ssh connection goes away; QUIT as ^\ sends it.
+        # SIGKILL cannot be trapped: the watchdog in the session notices the launcher is gone (within a second or two).
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT, signal.SIGKILL):
+            with self.subTest(signal=number.name):
+                started = self.tmp / f"started-{number.name}"
+                script = self.contained_script(
+                    f"cancel-{number.name}.sh",
+                    f"setsid sleep {self.stray} >/dev/null 2>&1 &",
+                    f"echo \"$NESTED_SHELL_SESSION_DIR\" >{started}.dir\ntouch {started}\nsleep 60",
+                )
+                launcher = subprocess.Popen(
+                    [str(script)],
+                    env={k: v for k, v in os.environ.items() if not k.startswith("DBUS_")},
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    # a runner started with nohup or from a background job ignores these, and sh cannot trap an ignored signal
+                    preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT)],
+                )
+                try:
+                    for _ in range(400):  # up to 40 s: the machine may be heavily loaded
+                        if started.exists():
+                            break
+                        time.sleep(0.1)
+                    self.assertTrue(started.exists(), "the session never got going")
+                    launcher.send_signal(number)
+                    launcher.wait(timeout=30)
+                finally:
+                    if launcher.poll() is None:
+                        launcher.kill()
+                self.assertTrue(self.wait_gone(), f"{number.name} to the launcher left the session running")
+                session_dir = Path((self.tmp / f"started-{number.name}.dir").read_text().strip())
+                for _ in range(100):
+                    if not session_dir.exists():
+                        break
+                    time.sleep(0.1)
+                self.assertFalse(session_dir.exists(), f"{number.name}: the session dir (and the crash mark in it) was left behind")
+
+    @unittest.skipUnless(shutil.which("dbus-run-session") and shutil.which("setsid"), "needs dbus-run-session and setsid")
+    def test_a_child_that_ignores_term_is_killed(self):
+        script = self.contained_script("stubborn.sh", f"sh -c 'trap \"\" TERM; sleep {self.stray}' >/dev/null 2>&1 &\nsleep 0.2", "")
+        result = self.run_contained(script)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.wait_gone(), "a TERM-resistant process of the session survived")
+
+    @unittest.skipUnless(shutil.which("dbus-run-session"), "needs dbus-run-session")
+    def test_service_files_in_any_searched_directory_are_blocked(self):
+        extra = self.tmp / "extra-share"
+        (extra / "dbus-1/services").mkdir(parents=True)
+        marker = self.tmp / "gvfs-ran"
+        # a name no host ships, so the stub written for the real gvfs service cannot be what blocks it
+        (extra / "dbus-1/services/org.gtk.vfs.D2daTestOnly.service").write_text(
+            f"[D-BUS Service]\nName=org.gtk.vfs.D2daTestOnly\nExec=/bin/sh -c 'touch {marker}; sleep 5'\n"
+        )
+        script = self.contained_script(
+            "extra.sh",
+            "",
+            "gdbus call --session --dest org.gtk.vfs.D2daTestOnly --object-path /x --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1 || true",
+        )
+        result = self.run_contained(script, XDG_DATA_DIRS=f"{extra}:/usr/local/share:/usr/share")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(marker.exists(), "a service from an additional data dir was activated")
 
     def test_the_fixture_extension_creates_a_virtual_keyboard_and_pointer(self):
         data = self.tmp / "data"
@@ -339,6 +549,26 @@ nested_shell_wait_ready || exit 2
             if path != HELPER and launches_headless_shell(path.read_text()):
                 offenders.append(str(path.relative_to(REPO)))
         self.assertEqual(offenders, [], "start the shell with nested_shell_start from tools/nested-shell-env.sh")
+
+    def test_every_nested_shell_launcher_reaches_the_helper_even_through_a_wrapper(self):
+        """#96: tools/*-shell.sh is either a script that sources the helper or a wrapper that execs one that does."""
+        scripts = {p.name: p.read_text() for p in REPO.glob("tools/*-shell.sh")}
+
+        def reaches_helper(name, seen=()):
+            text = scripts[name]
+            if "nested-shell-env.sh" in text:
+                return True
+            return any(
+                other != name and other not in seen and re.search(rf"exec\s+\"?\$REPO/tools/{re.escape(other)}", text) and reaches_helper(other, (*seen, name))
+                for other in scripts
+            )
+
+        self.assertEqual([name for name in scripts if not reaches_helper(name)], [])
+        wrapper = {"w-shell.sh": 'exec "$REPO/tools/real-shell.sh" "$@"', "real-shell.sh": ". nested-shell-env.sh", "lone-shell.sh": "gnome-shell"}
+        scripts.clear()
+        scripts.update(wrapper)
+        self.assertTrue(reaches_helper("w-shell.sh"))
+        self.assertFalse(reaches_helper("lone-shell.sh"))
 
     def test_every_nested_shell_script_uses_the_helper(self):
         users = [p for p in REPO.glob("tools/*.sh") if p != HELPER and "nested_shell_start" in p.read_text()]
