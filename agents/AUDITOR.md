@@ -48,7 +48,7 @@ Inputs: `git diff`, the task card + "Current Assignment" + "Report" in `agents/W
 | G-settings | `python3 tools/check-settings.py` *(once R-0c is committed)* | **exit 0** (0 errors since 5840f29) and warnings not above the last Audit Log entry |
 | G-smoke | `make smoke` | `SMOKE: PASS` (extension ACTIVE after start and after 5 toggles, shell alive, **no NEW error signatures**) |
 | G-smoke-x2 | `tools/smoke-shell.sh 5` again | PASS again (flake guard). One PASS + one FAIL ⇒ rerun a third time; report flakiness in the log |
-| G-real | `D2DA_SMOKE_REAL_DCONF=1 D2DA_SMOKE_BASELINE=agents/smoke-baseline-real.txt tools/smoke-shell.sh 3` | *advisory* (depends on the user's other extensions). Required for tasks touching `integrations.js` |
+| ~~G-real~~ | removed (hyperdock#103): `D2DA_SMOKE_REAL_DCONF` makes `tools/smoke-shell.sh` exit 2, a nested shell could write the user's dconf. A task touching `integrations.js` is checked by `make smoke` plus the card's Verify steps; the user's own session is the human's check. | not a gate |
 | G-card | the card's **Verify** steps | as stated in the card |
 | G-leaks | `D2DA_SMOKE_STRICT_LEAKS=1 make smoke` | **required (ON since d95bb11)**: all probe deltas 0 incl. live*, shutdown criticals 0. A FAIL only on probe line counts (missed toggle, T-9) ⇒ rerun once; a repeat is a FAIL |
 
@@ -73,7 +73,7 @@ Minor nits (naming, a stray blank line) that don't violate a rule: list them as 
    ```
    GIT_EDITOR=true git commit -m "<type>(<area>): <summary ≤ 72 chars>" -m "Task: <R-id> (cycle <n.m>, attempt <k>)
    Fixes: <B-/P-/C- ids or none>
-   Gates: check=PASS smoke=PASS(x2) [lint=…] [settings=…] [real=…]
+   Gates: check=PASS smoke=PASS(x2) [lint=…] [settings=…]
    Human-check: <none | what to look at>"
    ```
    `type` ∈ `fix`, `perf`, `refactor`, `feat`, `chore`, `build`, `test`, `docs`. `area` = main module (`timer`, `autohide`, `dock`, `animator`, `prefs`, `services`, `release`, `agents`…).

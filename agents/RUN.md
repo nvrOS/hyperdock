@@ -120,7 +120,7 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done (hash) · `[!]` blocked ·
 | [x] 0821a56 | 1.7 | R-4d mount names | 0.1 | B-9 |
 | [x] 3311461 | 1.8 | R-6 remove eval | 0.1 | B-11 |
 | [x] 5840f29 | 1.9 | R-5 prefs | 0.3, 1.8 | B-12, B-32, B-33 · human visual |
-| SKIPPED | 1.10 | B-35 NaN clip (BMS) — human 2026-10-04: skip for now (needs real-dconf smoke) | 0.1 | G-real required · HUMAN — end of phase 1 |
+| SKIPPED | 1.10 | B-35 NaN clip (BMS) — human 2026-10-04: skip for now (needed real-dconf smoke, mode removed in hyperdock#103) | 0.1 | HUMAN — end of phase 1 |
 | [x] 03940ad | 1.11 | Restore prefs diagnostics access (human request, Auditor-only; Orchestrator made the edits during the pause) | 1.8 | `prefs.js` toggle_experimental reads `experimental-features`; `ui/general.ui` experimental-features-row visible |
 
 ### Phase 2 — Lifecycle (G1) — expand stubs before assigning
@@ -188,7 +188,7 @@ Status: `open` · `fixed <hash>` · `partial <hash>` · `blocked` · `wontfix (r
 | B-14 | R-4b | fixed 8f44419 | | B-32 | R-5 | fixed 5840f29 |
 | B-15 | R-4b | fixed 8f44419 | | B-33 | R-5 | fixed 5840f29 |
 | B-16 | R-4a | fixed c9ca876 | | B-34 | R-4b | fixed 8f44419 |
-| B-17 | R-4c | fixed 1b03ca7 | | B-35 | B-35 | deferred (needs real-dconf / BMS test) |
+| B-17 | R-4c | fixed 1b03ca7 | | B-35 | B-35 | deferred (needs a BMS test in the user's own session) |
 | B-18 | R-4c | fixed 1b03ca7 | | T-4 | R-0d | deferred (no release for now) |
 | P-1 | R-10 | fixed 37f059d | | P-7 | R-12 | open |
 | P-2 | R-11a | rejected (reverted in 6166c8f; timer loop kept per golden rule) | | P-8 | (unassigned, BMS) | open |
@@ -209,7 +209,7 @@ Unassigned rows: when a phase ends, either add a card + board row for them or ma
 |---|---|---|
 | GNOME Shell | 50.5 (Fedora 44) | setup |
 | Smoke baseline (isolated) | 1 signature (NM GI warning — shell side, not ours) | setup |
-| Smoke baseline (real dconf, advisory) | 4 signatures (incl. B-35, search-light's DesktopAppInfo warning) | setup |
+| ~~Smoke baseline (real dconf, advisory)~~ | removed with the real-dconf mode (hyperdock#103) | setup |
 | Probe after-disable deltas, 5 toggles (uiGroup / stage / dashes / docks / hi / lo / loop / liveDock / liveDash / liveAnimator) | **d95bb11: all 0.** 523cec2: 0 / 0 / 0 / 0 / 0 / 0 / 0 / **+4 / +4 / +4** (B-1). At 2bbf52d `lo` was +1 (T-5 artifact, fixed). Absolute `stage` varies per run ⇒ deltas only | 523cec2 |
 | Shutdown criticals (T-8, "sweeping phase of GC") | **d95bb11: 0** (default and settings variant). 523cec2: 150 at 5 toggles = 30 per toggle (90 @3, 60 @2); 200 with the settings variant. R-7d target ≈ 0 | 523cec2 |
 | Strict leaks (`D2DA_SMOKE_STRICT_LEAKS=1` in G-leaks) | **ON** since d95bb11. Flake policy: a strict FAIL only on probe line counts (missed `gnome-extensions disable`, T-9) ⇒ rerun once; fail if it repeats | d95bb11 |
@@ -217,7 +217,7 @@ Unassigned rows: when a phase ends, either add a card + board row for them or ma
 | check-settings issues | **5840f29: exit 0, 0 errors / 30 warnings ⇒ G-settings is now a hard gate (must exit 0).** c9ca876: 1 error (B-12) / 30 warnings. At cff438d: exit 1 by design. Errors 2: shared-adjustment 1 (B-12), duplicate-case 1 (B-16); missing-in-schema 0, widget-type 0. Warnings 30: missing-in-keys 5, key-no-widget 8, dead-setting 17 (§6.5 list + `msg-to-ext` false positive). Should exit 0 after R-4a + R-5 ⇒ then make G-settings a hard exit-code gate | cff438d |
 
 ### 5.1 Human-check queue
-Items the agents can't see. The human runs `make test-shell` (needs `mutter-devkit`) or uses their real session, then ticks them here.
+Items the agents can't see. The human runs `make test-shell` (needs `mutter-devkit`; the human opt-in is in the README, "Human-only make targets") or uses their real session, then ticks them here.
 
 | Cycle | Commit | What to check | OK? |
 |---|---|---|---|
@@ -237,7 +237,7 @@ Items the agents can't see. The human runs `make test-shell` (needs `mutter-devk
 | 1.6 | 1b03ca7 | Tint/monochrome icon effect on, then disable extension ⇒ effect gone | |
 | 1.7 | 0821a56 | Two USB sticks (same label) ⇒ two icons with real names; unmount one removes only it; remount/rename updates label | |
 | 1.8 | 3311461 | Prefs → diagnostics / self-test button still runs diagnostics | |
-| 1.9 | 5840f29 | `make test-prefs`: `dconf dump /org/gnome/shell/extensions/hyperdock/` identical before/after open+close, preferred monitor ≠ first (a new `msg-to-ext=''` line is a known nit) | |
+| 1.9 | 5840f29 | `make test-prefs`: `/usr/bin/dconf dump /org/gnome/shell/extensions/hyperdock/` identical before/after open+close, preferred monitor ≠ first (a new `msg-to-ext=''` line is a known nit) | |
 | 1.9 | 5840f29 | Pressure and scroll sliders move independently | |
 | 1.9 | 5840f29 | Reset and a theme preset update the widgets, incl. colors | |
 | 1.9 | 5840f29 | Cancel the downloads-folder dialog ⇒ old path kept; monitor dropdown shows the saved monitor | |

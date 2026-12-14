@@ -13,8 +13,7 @@
 #   D2DA_SMOKE_LOG       shell log path        (default /tmp/d2da-smoke.log)
 #   D2DA_SMOKE_BASELINE  known-error signatures (default agents/smoke-baseline.txt)
 #   D2DA_SMOKE_UPDATE=1  overwrite the baseline with this run's signatures
-#   D2DA_SMOKE_REAL_DCONF=1  use the user's real dconf (their settings and
-#                        *all* their enabled extensions) instead of isolation
+#   D2DA_SMOKE_REAL_DCONF  removed: setting it (other than 0) exits 2. A nested shell could write the user's dconf database.
 #   D2DA_PROBE           passed to the shell (default 1): probe.js logs
 #                        `d2da-probe {json}` after each enable/disable; the
 #                        table and first->last deltas are printed. 0 = off.
@@ -23,15 +22,14 @@
 #   D2DA_SMOKE_SETTLE    seconds to wait after every enable before the next
 #                        disable / the final checks (default 2)
 #   D2DA_SMOKE_SETTINGS  'key=value key=value' (GVariant text, strings quoted)
-#                        applied by probe.js on every enable. Isolated mode
-#                        with D2DA_PROBE=1 only; ignored with real dconf.
+#                        applied by probe.js on every enable (needs D2DA_PROBE=1).
 #   D2DA_SMOKE_STRICT_LEAKS=1  also fail if any after-disable probe delta != 0
 #                        (stage delta excluded due to run-to-run noise outside the extension),
 #                        if probe line counts != TOGGLES+1/TOGGLES, or if
 #                        shutdown criticals > 0
 #   D2DA_PROBE_SCENARIO  'layout', 'width', 'widgets', 'stacks' (comma separated):
 #                        scripted checks run inside the
-#                        shell by probeScenarios.js (isolated mode,
+#                        shell by probeScenarios.js (needs
 #                        D2DA_PROBE=1); every "ok":false fails the run. The
 #                        run waits for them (D2DA_SMOKE_SCENARIO_TIMEOUT, 300 s):
 #                        use 0 toggles, they run after the first enable.
@@ -50,9 +48,9 @@
 # known shutdown criticals don't fail the NEW-signature gate; strict mode
 # fails on N > 0.
 #
-# Default is isolated: the nested shell uses an in-memory GSettings backend,
+# The nested shell always uses an in-memory GSettings backend,
 # so only this extension is loaded, with schema-default settings, and the
-# user's dconf is never written. (~/.config/d2da overrides still apply.)
+# user's dconf is never written.
 #
 # Exit codes: 0 pass, 1 not ACTIVE / shell died / NEW error signatures,
 #             (strict) probe leak deltas / line counts / shutdown criticals,
@@ -66,47 +64,42 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 BASELINE=${D2DA_SMOKE_BASELINE:-$REPO/agents/smoke-baseline.txt}
 
 . "$(dirname "$0")/nested-shell-env.sh"
+# The old real-dconf mode ran the nested shell on the user's own dconf database and extension list. No such mode exists any
+# more (hyperdock#103): a nested shell's dconf-service wrote real settings. A caller that still sets it hears so.
+case ${D2DA_SMOKE_REAL_DCONF-} in
+"" | 0) ;;
+*)
+	echo "smoke-shell: REFUSED: D2DA_SMOKE_REAL_DCONF=$D2DA_SMOKE_REAL_DCONF would run the nested shell on ~/.config/dconf/user and the" \
+		"user's extension list; that mode was removed (a nested shell may write both). The smoke run is always isolated."
+	exit 2
+	;;
+esac
 # dbus-daemon chatter goes to a side log, not the terminal.
 [ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$LOG.bus" "$0" "$TOGGLES"
 
-WORK=$(mktemp -d)
-if [ "$D2DA_SMOKE_REAL_DCONF" = "1" ]; then
-	# the only mode that must see the user's dconf and extensions: config and data stay real, the rest is private
-	nested_shell_isolate "$WORK" real-user-config
-	export NESTED_SHELL_NO_FIXTURE=1 # the real extension dir cannot get the seat fixture: no keyboard, so no client may run
-else
-	nested_shell_isolate "$WORK"
-	nested_shell_install_fixture "$WORK/data"
-	nested_shell_copy_installed "$UUID" "$WORK/data"
-fi
+WORK=$(mktemp -d "$NESTED_SHELL_SESSION_DIR/work.XXXXXX") # inside the session dir: a cancelled run's launcher removes it
+nested_shell_isolate "$WORK"
+nested_shell_install_fixture "$WORK/data"
+nested_shell_copy_installed "$UUID" "$WORK/data"
 FLAG="$XDG_RUNTIME_DIR/gnome-shell-disable-extensions"
 
 : >"$LOG"
-if [ "$D2DA_SMOKE_REAL_DCONF" = "1" ]; then
-	echo "mode: real dconf"
-	BACKEND=dconf
-else
-	echo "mode: isolated (memory GSettings, only $UUID)"
-	BACKEND=memory
-fi
+echo "mode: isolated (memory GSettings, only $UUID)"
 PROBE=${D2DA_PROBE:-1}
 SETTLE=${D2DA_SMOKE_SETTLE:-2}
 SETTINGS=
 if [ -n "$D2DA_SMOKE_SETTINGS" ]; then
-	if [ "$BACKEND" != "memory" ]; then
-		echo "note: D2DA_SMOKE_SETTINGS ignored with real dconf"
-	elif [ "$PROBE" != "1" ]; then
+	if [ "$PROBE" != "1" ]; then
 		echo "note: D2DA_SMOKE_SETTINGS ignored without D2DA_PROBE=1"
 	else
 		SETTINGS=$D2DA_SMOKE_SETTINGS
 		echo "smoke settings: $SETTINGS"
 	fi
 fi
-nested_shell_start "$LOG" D2DA_PROBE="$PROBE" D2DA_SMOKE_SETTINGS="$SETTINGS" GSETTINGS_BACKEND="$BACKEND" \
+nested_shell_start "$LOG" LC_ALL=C.UTF-8 D2DA_PROBE="$PROBE" D2DA_SMOKE_SETTINGS="$SETTINGS" GSETTINGS_BACKEND=memory \
 	MUTTER_DEBUG_DUMMY_MODE_SPECS=1200x800
 
 cleanup() {
-	[ "$BACKEND" = "dconf" ] && gnome-extensions enable "$UUID" >/dev/null 2>&1
 	kill "$SHELL_PID" 2>/dev/null
 	wait "$SHELL_PID" 2>/dev/null
 	rm -f "$FLAG"
@@ -152,9 +145,8 @@ wait_toggle() {
 nested_shell_wait_ready || exit 2
 
 RESULT=0
-# In isolated mode nothing is enabled yet; enable via the shell's D-Bus API
-# (writes only to the shell's in-memory settings).
-[ "$BACKEND" = "memory" ] && gnome-extensions enable "$UUID"
+# Nothing is enabled yet; enable via the shell's D-Bus API (writes only to the shell's in-memory settings).
+gnome-extensions enable "$UUID"
 # Docks are built ~250 ms after enable and startUp() queues one more lo-timer
 # run; the same settle wait follows every enable so probe counts compare.
 sleep "$SETTLE"
@@ -164,7 +156,7 @@ echo "initial state: $S"
 
 # probeScenarios.js runs after the first enable; wait until each one has
 # logged its "done" (D2DA_SMOKE_SCENARIO_TIMEOUT seconds at most)
-if [ -n "$D2DA_PROBE_SCENARIO" ] && [ "$PROBE" = "1" ] && [ "$BACKEND" = "memory" ]; then
+if [ -n "$D2DA_PROBE_SCENARIO" ] && [ "$PROBE" = "1" ]; then
 	WANT=$(echo "$D2DA_PROBE_SCENARIO" | tr ',' '\n' | grep -c .)
 	i=0
 	while [ "$(grep -c 'd2da-probe-scenario .*"done":true' "$LOG")" -lt "$WANT" ]; do
@@ -195,8 +187,6 @@ echo "state after $TOGGLES toggles: $S"
 nested_shell_alive "$SHELL_PID" || { nested_shell_check_crash; echo "FAIL: gnome-shell died"; RESULT=1; }
 
 # Stop the shell before reading the log so shutdown output is included.
-# (cleanup's real-dconf re-enable needs the shell alive: do it now)
-[ "$BACKEND" = "dconf" ] && gnome-extensions enable "$UUID" >/dev/null 2>&1
 MARK='d2da-smoke: stopping shell'
 echo "$MARK" >>"$LOG"
 kill -TERM "$SHELL_PID" 2>/dev/null
@@ -309,7 +299,11 @@ LC_ALL=C
 export LC_ALL
 SIG="$LOG.sig"
 {
-	runlog | grep -E 'JS ERROR|JS WARNING|had error|unable to layout|(GLib-GObject|Gjs|Clutter|St|GLib)-(CRITICAL|WARNING)|TypeError|ReferenceError|extensions/'
+	# Every 15 s with trash-icon=true the dock logs one error plus its stack for a Shell that has no trash:/// backend, which
+	# is what every nested shell is (nested-shell-env.sh: GIO_USE_VFS=local); the block is no regression, so it is dropped. The
+	# shell runs with LC_ALL=C.UTF-8 (LC_ALL beats LC_MESSAGES), so the text is English whatever the desktop's language is.
+	runlog | awk '/d2da: services checkTrash Gio\.IOErrorEnum: Operation not supported/ { skip = 1; next } skip && /@file:\/\// { next } { skip = 0; print }' |
+		grep -E 'JS ERROR|JS WARNING|had error|unable to layout|(GLib-GObject|Gjs|Clutter|St|GLib)-(CRITICAL|WARNING)|TypeError|ReferenceError|extensions/'
 	downlog | grep -E 'JS ERROR|JS WARNING|TypeError|ReferenceError' | grep -v 'CRITICAL'
 } |
 	grep -v -E 'cogl_|GnomeDesktop|portal|transient scope' |

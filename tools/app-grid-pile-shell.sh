@@ -27,7 +27,7 @@ OUT=${D2DA_PILE_OUT:-$REPO/app-grid-pile-out}
 [ -z "$NESTED_SHELL_INNER" ] && nested_shell_session "$OUT/bus.log" "$0" "$@"
 
 UUID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['uuid'])" "$REPO/metadata.json")
-WORK=$(mktemp -d)
+WORK=$(mktemp -d "$NESTED_SHELL_SESSION_DIR/work.XXXXXX") # inside the session dir: a cancelled run's launcher removes it
 DATA=$WORK/data
 LOG=$OUT/shell.log
 nested_shell_isolate "$WORK"
