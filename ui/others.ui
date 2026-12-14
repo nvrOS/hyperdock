@@ -264,6 +264,69 @@
     </child>
     <child>
       <object class="AdwPreferencesGroup">
+        <property name="title" translatable="yes">Launcher Screen</property>
+        <property name="description" translatable="yes">A full-screen launcher with the recently installed apps, the most used ones and all apps by kind, always visible in columns.</property>
+        <child>
+          <object class="AdwActionRow">
+            <property name="title" translatable="yes">Launcher Screen</property>
+            <property name="subtitle" translatable="yes">Open the grouped launcher from the Apps icon instead of the Shell's app grid.</property>
+            <property name="activatable-widget">launcher-screen</property>
+            <child>
+              <object class="GtkSwitch" id="launcher-screen">
+                <property name="valign">center</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="AdwActionRow">
+            <property name="title" translatable="yes">Open with Super</property>
+            <property name="subtitle" translatable="yes">A tap on the Super key and Super+A open the launcher instead of the Overview.</property>
+            <property name="activatable-widget">launcher-screen-on-super</property>
+            <child>
+              <object class="GtkSwitch" id="launcher-screen-on-super">
+                <property name="valign">center</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="AdwSpinRow" id="launcher-screen-recent">
+            <property name="title" translatable="yes">Recently Installed</property>
+            <property name="subtitle" translatable="yes">How many of the newest installed apps the first group lists. 0 hides it.</property>
+            <property name="adjustment">launcher-screen-recent-adjust</property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwSpinRow" id="launcher-screen-frequent">
+            <property name="title" translatable="yes">Most Used</property>
+            <property name="subtitle" translatable="yes">How many of the most used apps the second group lists. 0 hides it.</property>
+            <property name="adjustment">launcher-screen-frequent-adjust</property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwSpinRow" id="launcher-screen-columns">
+            <property name="title" translatable="yes">Columns</property>
+            <property name="subtitle" translatable="yes">0 fits as many as the screen allows (up to four). A narrow screen shows fewer.</property>
+            <property name="adjustment">launcher-screen-columns-adjust</property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwSpinRow" id="launcher-screen-icon-size">
+            <property name="title" translatable="yes">Icon Size</property>
+            <property name="subtitle" translatable="yes">Size of the app icons, in pixels.</property>
+            <property name="adjustment">launcher-screen-icon-size-adjust</property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwEntryRow" id="launcher-screen-groups">
+            <property name="title" translatable="yes">Groups (recent, frequent, internet, development, graphics, office, media, games, education, system, utilities, other; empty = all)</property>
+          </object>
+        </child>
+      </object>
+    </child>
+    <child>
+      <object class="AdwPreferencesGroup">
         <property name="title" translatable="yes">Dynamic Icons</property>
         <property name="description" translatable="yes">Add icons that change according to system state.</property>
         <child>
@@ -559,6 +622,34 @@
     <property name="step-increment">1</property>
     <property name="page-increment">3</property>
     <property name="value">6</property>
+  </object>
+  <object class="GtkAdjustment" id="launcher-screen-recent-adjust">
+    <property name="lower">0</property>
+    <property name="upper">24</property>
+    <property name="step-increment">1</property>
+    <property name="page-increment">3</property>
+    <property name="value">12</property>
+  </object>
+  <object class="GtkAdjustment" id="launcher-screen-frequent-adjust">
+    <property name="lower">0</property>
+    <property name="upper">24</property>
+    <property name="step-increment">1</property>
+    <property name="page-increment">3</property>
+    <property name="value">12</property>
+  </object>
+  <object class="GtkAdjustment" id="launcher-screen-columns-adjust">
+    <property name="lower">0</property>
+    <property name="upper">4</property>
+    <property name="step-increment">1</property>
+    <property name="page-increment">1</property>
+    <property name="value">3</property>
+  </object>
+  <object class="GtkAdjustment" id="launcher-screen-icon-size-adjust">
+    <property name="lower">32</property>
+    <property name="upper">96</property>
+    <property name="step-increment">4</property>
+    <property name="page-increment">16</property>
+    <property name="value">64</property>
   </object>
   <object class="GtkAdjustment" id="recent-apps-count-adjust">
     <property name="lower">0</property>

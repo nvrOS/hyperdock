@@ -259,6 +259,40 @@ export const SettingsKeys = (patch) => {
       widget_type: 'int',
       test: { values: [0, 6, 12] },
     },
+    'launcher-screen': {
+      default_value: true,
+      widget_type: 'switch',
+    },
+    'launcher-screen-on-super': {
+      default_value: true,
+      widget_type: 'switch',
+    },
+    // counts, columns and icon size: AdwSpinRows in ui/others.ui
+    'launcher-screen-recent': {
+      default_value: 12,
+      widget_type: 'int',
+      test: { values: [0, 12, 24] },
+    },
+    'launcher-screen-frequent': {
+      default_value: 12,
+      widget_type: 'int',
+      test: { values: [0, 12, 24] },
+    },
+    'launcher-screen-columns': {
+      default_value: 3,
+      widget_type: 'int',
+      test: { values: [0, 3, 4] },
+    },
+    'launcher-screen-icon-size': {
+      default_value: 64,
+      widget_type: 'int',
+      test: { values: [32, 64, 96] },
+    },
+    // group keys in display order, edited as comma-separated text
+    'launcher-screen-groups': {
+      default_value: [],
+      widget_type: 'strv',
+    },
     'trash-icon': {
       default_value: false,
       widget_type: 'switch',

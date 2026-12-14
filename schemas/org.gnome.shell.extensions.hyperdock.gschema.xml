@@ -495,6 +495,45 @@
         <summary>Most used apps in the pile</summary>
         <description>How many of the most used apps the apps icon's pile shows.</description>
     </key>
+    <key type="b" name="launcher-screen">
+        <default>true</default>
+        <summary>Launcher screen</summary>
+        <description>Open a grouped launcher screen (recently installed, most used and apps by kind, in columns) from the apps icon instead of the Shell's one-page app grid. Off: the stock app grid.</description>
+    </key>
+    <key type="b" name="launcher-screen-on-super">
+        <default>true</default>
+        <summary>Launcher screen on Super</summary>
+        <description>A tap on the Super key and the Super+A shortcut open the launcher screen instead of the Overview and its app grid. Needs the launcher screen to be on. Off: Super opens the Overview as before.</description>
+    </key>
+    <key type="i" name="launcher-screen-recent">
+        <range min="0" max="24"/>
+        <default>12</default>
+        <summary>Recently installed apps on the launcher screen</summary>
+        <description>How many of the newest installed apps the launcher screen lists in its first group. 0 hides the group.</description>
+    </key>
+    <key type="i" name="launcher-screen-frequent">
+        <range min="0" max="24"/>
+        <default>12</default>
+        <summary>Most used apps on the launcher screen</summary>
+        <description>How many of the most used apps the launcher screen lists in its second group. 0 hides the group.</description>
+    </key>
+    <key type="i" name="launcher-screen-columns">
+        <range min="0" max="4"/>
+        <default>3</default>
+        <summary>Launcher screen columns</summary>
+        <description>Columns of groups on the launcher screen. 0 picks as many as fit the screen (up to four). A narrow screen shows fewer than asked.</description>
+    </key>
+    <key type="i" name="launcher-screen-icon-size">
+        <range min="32" max="96"/>
+        <default>64</default>
+        <summary>Launcher screen icon size</summary>
+        <description>Size of the app icons on the launcher screen, in logical pixels.</description>
+    </key>
+    <key type="as" name="launcher-screen-groups">
+        <default>[]</default>
+        <summary>Launcher screen groups</summary>
+        <description>Which groups the launcher screen shows and in which order, from: recent, frequent, internet, development, graphics, office, media, games, education, system, utilities, other. Empty: all of them in that order.</description>
+    </key>
     <key type="i" name="preferred-monitor">
         <default>0</default>
         <summary>Preferred monitor to dock</summary>

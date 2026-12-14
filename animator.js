@@ -619,7 +619,10 @@ export let Animator = class {
     placeRenderer(run, icon, renderer, targetSize, appliedK);
 
     let hideLabel = true;
-    if (labelShown(dock, icon, run.hovered)) {
+    // the launcher screen the apps icon opened: the pointer still rests on that icon
+    const coveredByScreen =
+      dock.extension.launcherScreen?.isOpen && icon === Compat.getDashShowAppsIcon(dock.dash);
+    if (!coveredByScreen && labelShown(dock, icon, run.hovered)) {
       hideLabel = updateLabel(this._dwell, dock, icon, renderer, run);
     }
     if (hideLabel && icon._label) {

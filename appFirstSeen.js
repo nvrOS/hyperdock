@@ -29,6 +29,13 @@ function launched(time, state, now) {
   return Object.keys(state.firstSeen).length ? now : 0;
 }
 
+// A record whose app has been away for longer than GRACE is stale: nothing was
+// there to scan it away (the extension or the pile was off for weeks), so the
+// return counts as a new install like one the next scan would have seen.
+function expired(state, id, now) {
+  return has(state.goneSince, id) && now - state.goneSince[id] > GRACE;
+}
+
 // state: { firstSeen: {id: seconds}, goneSince: {id: seconds} }
 // installed: [{id, time}], time = the launcher file's own time
 // -> { state, changed }; `changed` says whether the state must be stored again
@@ -37,7 +44,8 @@ function launched(time, state, now) {
 // is as old as the install, also when it arrived while the extension was off),
 // never later than `now`. An id seen before keeps what was recorded. A known id
 // that is missing starts a grace period; when it is back within it the record is
-// kept, when it stays away longer it is forgotten and counts as new next time.
+// kept, when it stays away longer it is forgotten and counts as new next time (also
+// when it is back before the next scan could forget it).
 export function mergeFirstSeen(state, installed, now) {
   const firstSeen = {};
   const goneSince = {};
@@ -45,7 +53,7 @@ export function mergeFirstSeen(state, installed, now) {
   const present = new Set();
   for (const { id, time } of installed) {
     present.add(id);
-    if (has(state.firstSeen, id)) {
+    if (has(state.firstSeen, id) && !expired(state, id, now)) {
       firstSeen[id] = state.firstSeen[id];
       changed ||= has(state.goneSince, id);
     } else {

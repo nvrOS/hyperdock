@@ -84,6 +84,21 @@ test('an app that stays away longer than the grace period is forgotten, and new 
   assert.equal(back.state.firstSeen['gone.desktop'], NOW + GRACE);
 });
 
+test('an app back after more than the grace period before any scan forgot it is new', () => {
+  // the extension or the pile was off for weeks: the stored absence is older than GRACE
+  const stale = known({ 'old.desktop': 50 }, { 'old.desktop': NOW - GRACE - 1 });
+  const { state, changed } = mergeFirstSeen(stale, [{ id: 'old.desktop', time: NOW - 20 }], NOW);
+  assert.equal(state.firstSeen['old.desktop'], NOW - 20, 'a new install again');
+  assert.deepEqual(state.goneSince, {});
+  assert.ok(changed, 'stored');
+  const within = mergeFirstSeen(
+    known({ 'old.desktop': 50 }, { 'old.desktop': NOW - GRACE }),
+    [{ id: 'old.desktop', time: NOW - 20 }],
+    NOW
+  );
+  assert.equal(within.state.firstSeen['old.desktop'], 50, 'exactly GRACE away is still a return');
+});
+
 test('just inside the grace period the record is still kept', () => {
   const away = mergeFirstSeen(known({ 'a.desktop': 7 }), [], NOW);
   const later = mergeFirstSeen(away.state, [], NOW + GRACE);

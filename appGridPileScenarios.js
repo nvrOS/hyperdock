@@ -10,7 +10,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Compat from './compat.js';
-import { isHelperId } from './appGridPileSelection.js';
+import { isHelperId } from './appHelperId.js';
 import { pointerFor } from './stackScenarios.js';
 
 const S = 'appgrid';
@@ -87,7 +87,11 @@ async function favoritesFollow(ext, h) {
   const gone = await until(h, () => !ext.appGridPile.selection.recent.includes(pinned), 15);
   h.check(S, 'pinning a recent app takes it out of the recent ones', gone, { pinned });
   const used = ext.appGridPile.selection.frequent[0];
-  if (!used) return h.check(S, 'a most used app exists to pin', false);
+  // no usage history seeded (a machine that has none): nothing to pin, which is not a broken selection
+  if (!used && Number(GLib.getenv('D2DA_PILE_USAGE_COUNT') ?? '1') === 0) {
+    return h.check(S, 'skipped: no usage history on this machine, no most used app to pin', true);
+  }
+  if (!used) return h.check(S, 'a most used app exists to pin', false, ext.appGridPile.selection);
   settings.set_strv('favorite-apps', [...favoriteIds(), used]);
   const usedGone = await until(h, () => !ext.appGridPile.selection.frequent.includes(used), 15);
   h.check(S, 'pinning a most used app takes it out of the most used ones', usedGone, { used });

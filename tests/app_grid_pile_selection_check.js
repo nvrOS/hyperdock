@@ -2,13 +2,14 @@
 // shows (pure logic, no GNOME Shell): counts, exclusions, order, stability.
 // Exits 1 on failure.
 import { assert, createSuite } from './mini_test.js';
-import { dockKeys } from '../appGridPileDock.js';
+import { appKeys, dockKeys } from '../appGridPileDock.js';
 import {
   interleave,
-  isHelperId,
   newestFirst,
   selectPileApps,
 } from '../appGridPileSelection.js';
+
+import { isHelperId } from '../appHelperId.js';
 
 const { test, run } = createSuite();
 
@@ -110,6 +111,52 @@ test('a short alias and a same-named other app in both groups', () => {
   });
   assert.deepEqual(frequent, ['org.example.Calculator.desktop', 'f1.desktop']);
   assert.ok(!recent.includes('vlc.desktop'), 'vlc in the dock under another id');
+});
+
+test('an unrelated editor.desktop is not excluded by org.acme.Editor in the dock', () => {
+  const wm = { 'org.acme.Editor.desktop': 'AcmeEditor', 'editor.desktop': 'plain-editor' };
+  const { frequent, recent } = select({
+    mostUsed: ['editor.desktop', 'f1.desktop'],
+    installed: [{ id: 'editor.desktop', time: 9000 }, ...installedApps(3)],
+    dockKeys: dockKeys([{ id: 'org.acme.Editor.desktop', wmClass: wm['org.acme.Editor.desktop'] }]),
+    keysOf: (id) => appKeys(id, wm[id]),
+    frequentCount: 2,
+  });
+  assert.deepEqual(frequent, ['editor.desktop', 'f1.desktop']);
+  assert.ok(!recent.includes('editor.desktop'), 'the same app is not in both groups');
+});
+
+test('a custom launcher that shares only the window class of a docked snap is excluded, in any order and count', () => {
+  const wm = {
+    'telegram-desktop_telegram-desktop.desktop': 'telegram-desktop_telegram-desktop',
+    'my-telegram.desktop': 'telegram-desktop_telegram-desktop',
+  };
+  const keysOf = (id) => appKeys(id, wm[id]);
+  const mostUsed = ['my-telegram.desktop', 'telegram-desktop_telegram-desktop.desktop', 'f1.desktop'];
+  const installed = [
+    { id: 'telegram-desktop_telegram-desktop.desktop', time: 9000 },
+    { id: 'my-telegram.desktop', time: 8000 },
+    ...installedApps(3),
+  ];
+  for (const frequentCount of [1, 2, 3]) {
+    for (const recentCount of [0, 1, 3]) {
+      for (const used of [mostUsed, [...mostUsed].reverse()]) {
+        const { frequent, recent } = select({
+          mostUsed: used,
+          installed,
+          dockKeys: dockKeys([{ id: 'telegram-desktop.desktop' }]),
+          keysOf,
+          frequentCount,
+          recentCount,
+        });
+        const shown = [...frequent, ...recent];
+        assert.ok(
+          !shown.some((id) => id in wm),
+          `a telegram launcher leaked (${frequentCount}/${recentCount}): ${shown}`
+        );
+      }
+    }
+  }
 });
 
 test('two ids of one app in the lists count once', () => {

@@ -11,8 +11,8 @@
 // Cost model: nothing runs per frame except applyTo(), two compares. The data is
 // gathered when the apps, favorites or settings change, debounced; the installed
 // list (a stat per launcher) only after the Shell reports installed-changed.
-// When an app was first seen is kept in $XDG_DATA_HOME/hyperdock/app-first-seen.json
-// (appFirstSeen.js says why the launcher's own time is not enough).
+// When an app was first seen is kept by appFirstSeenStore.js (appFirstSeen.js says
+// why the launcher's own time is not enough).
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -23,13 +23,10 @@ import { StackPile } from './stackPile.js';
 import { iconFileOf } from './stackSources.js';
 import { appKeys, dockKeys } from './appGridPileDock.js';
 import { selectPileApps } from './appGridPileSelection.js';
-import {
-  mergeFirstSeen,
-  parseFirstSeen,
-  serializeFirstSeen,
-} from './appFirstSeen.js';
+import { launcherTime } from './appFirstSeenStore.js';
 import { runningApps } from './windowsView.js';
 import { layoutPile, PLATE } from './appGridPileLayout.js';
+import { RenderGate } from './appGridPileRender.js';
 
 const REFRESH_DELAY = 1500;
 // drawn once, sharp up to the largest magnified dock icon
@@ -38,55 +35,14 @@ const ICON_LOOKUP_SIZE = 128;
 // what the Shell's Show Apps item shows without the pile
 const SHOW_APPS_ICON = 'view-app-grid-symbolic';
 
-// The launcher file's own time: its inode change time (a package manager writes
-// it when it unpacks the file, an upgrade too) or the modification time.
-function launcherTime(path) {
-  try {
-    const info = Gio.File.new_for_path(path).query_info(
-      'time::changed,time::modified',
-      Gio.FileQueryInfoFlags.NONE,
-      null
-    );
-    return Math.max(
-      info.get_attribute_uint64('time::changed'),
-      info.get_attribute_uint64('time::modified')
-    );
-  } catch {
-    return 0;
-  }
-}
-
-const FIRST_SEEN_FILE = GLib.build_filenamev([
-  GLib.get_user_data_dir(),
-  'hyperdock',
-  'app-first-seen.json',
-]);
-
-function loadFirstSeen() {
-  try {
-    const [, bytes] = GLib.file_get_contents(FIRST_SEEN_FILE);
-    return parseFirstSeen(new TextDecoder().decode(bytes));
-  } catch {
-    return parseFirstSeen('');
-  }
-}
-
-function saveFirstSeen(state) {
-  try {
-    GLib.mkdir_with_parents(GLib.path_get_dirname(FIRST_SEEN_FILE), 0o755);
-    GLib.file_set_contents(FIRST_SEEN_FILE, serializeFirstSeen(state));
-  } catch (e) {
-    console.error('d2da: app first seen', e);
-  }
-}
-
 export class AppGridPile {
   constructor(extension) {
     this.extension = extension;
     this._pile = null;
     this._installed = null;
-    this._seen = null;
-    this._signature = null;
+    this._gate = new RenderGate();
+    this._layers = null;
+    this._keys = new Map();
     this._shown = [];
     this._seq = null;
     // what the last refresh picked: {frequent, recent, order}
@@ -104,8 +60,6 @@ export class AppGridPile {
 
   // enable, or a setting changed: start over from what the settings say
   setup() {
-    // null: no signature, not even the empty pile's, so refresh() acts
-    this._signature = null;
     if (!this._enabled()) {
       this._teardown();
     } else {
@@ -129,6 +83,7 @@ export class AppGridPile {
   // the Shell's list of installed apps changed: rescan on the next refresh
   onInstalledChanged() {
     this._installed = null;
+    this._keys.clear();
     this.scheduleRefresh();
   }
 
@@ -155,6 +110,7 @@ export class AppGridPile {
     this._seq = null;
     this._pile?.destroy();
     this._pile = null;
+    this._gate.reset();
     this._shown = [];
   }
 
@@ -179,17 +135,11 @@ export class AppGridPile {
         visible: info.should_show(),
       }))
       .filter((entry) => entry.id);
-    this._seen ??= loadFirstSeen();
-    const { state, changed } = mergeFirstSeen(
-      this._seen,
-      scanned,
-      Math.floor(GLib.get_real_time() / 1e6)
-    );
-    this._seen = state;
-    if (changed) saveFirstSeen(state);
+    // the holder is shared with the launcher screen, so neither overwrites the other
+    const firstSeen = this.extension.firstSeen.record(scanned);
     this._installed = scanned
       .filter((entry) => entry.visible)
-      .map(({ id }) => ({ id, time: state.firstSeen[id] }));
+      .map(({ id }) => ({ id, time: firstSeen[id] }));
     return this._installed;
   }
 
@@ -226,7 +176,13 @@ export class AppGridPile {
       if (file) iconFiles.set(id, file);
       return !!file;
     };
-    const keysOf = (id) => appKeys(id, this._wmClassOf(appSystem.lookup_app(id)));
+    // the same ids come back on every refresh: ask the Shell once per scan
+    const keysOf = (id) => {
+      if (!this._keys.has(id)) {
+        this._keys.set(id, appKeys(id, this._wmClassOf(appSystem.lookup_app(id))));
+      }
+      return this._keys.get(id);
+    };
     const inDock = dockKeys(
       this._dockApps().map((app) => ({
         id: app.get_id(),
@@ -247,31 +203,44 @@ export class AppGridPile {
     return { selection, iconFiles };
   }
 
-  // gather, and draw again only when the pile would look different
+  // gather, and draw again only when the pile would look different. A picture
+  // that never arrives (the drawing process failed) is asked for again on a
+  // later refresh, see RenderGate.
   refresh() {
     if (!this._enabled()) return;
     const { selection, iconFiles } = this._select();
     const { order } = selection;
     this.selection = selection;
-    const signature = order.map((id) => `${id}=${iconFiles.get(id)}`).join('\n');
-    if (signature === this._signature) return;
-    this._signature = signature;
     this._shown = order;
     if (!order.length) {
+      const had = this._pile !== null;
       this._pile?.destroy();
       this._pile = null;
-      this.extension.animate?.({ refresh: true });
+      this._gate.reset();
+      if (had) this.extension.animate?.({ refresh: true });
       return;
     }
+    this._layers = layoutPile(order).map((layer) => ({
+      ...layer,
+      icon: iconFiles.get(layer.id),
+    }));
+    const signature = order.map((id) => `${id}=${iconFiles.get(id)}`).join('\n');
+    if (this._gate.want(signature, GLib.get_monotonic_time() / 1000)) this._draw();
+  }
+
+  _draw() {
     this._pile ??= new StackPile(
       this.extension.path,
-      () => this.extension.animate?.({ refresh: true }),
+      () => this._drawn(),
       PICTURE_SIZE
     );
-    this._pile.render(
-      layoutPile(order).map((layer) => ({ ...layer, icon: iconFiles.get(layer.id) })),
-      PLATE
-    );
+    this._pile.render(this._layers, PLATE);
+  }
+
+  // the picture arrived
+  _drawn() {
+    this.extension?.animate?.({ refresh: true });
+    if (this._gate.arrived(GLib.get_monotonic_time() / 1000)) this._draw();
   }
 
   // Per frame, for each dock item (services.updateIcon): puts the pile on the
