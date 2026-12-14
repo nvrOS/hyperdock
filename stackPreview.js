@@ -94,7 +94,9 @@ export class StackPreview {
   // ascending number, as StackInteraction steps them. counted: show "n of m"
   // (a multi-selection)
   open(items, focusNumber, counted = false) {
-    this.close();
+    // a Sushi window that is up stays: the new item either replaces its file
+    // or _show closes it, and a Close sent here would come back as "dismissed"
+    this._end();
     this._items = items;
     this._counted = counted && items.length >= 2;
     this._walk = previewWalk(items, this._counted ? items.map((i) => i.number) : [], focusNumber);
@@ -176,7 +178,7 @@ export class StackPreview {
   _sushiVisible(visible) {
     const ours = this._walk !== null && this._route === 'sushi';
     if (visible) {
-      if (!ours) return;
+      if (!ours || this._grabReleased) return;
       this._grabReleased = true;
       this._onSushiVisible(true);
       return;
@@ -353,8 +355,8 @@ export class StackPreview {
   _replaceOverlay(item, info, body, area) {
     this._hideOverlay();
     const card = new St.BoxLayout({
-      vertical: true,
       style: CARD_STYLE,
+      orientation: Clutter.Orientation.VERTICAL,
       x_align: Clutter.ActorAlign.CENTER,
       y_align: Clutter.ActorAlign.CENTER,
     });
