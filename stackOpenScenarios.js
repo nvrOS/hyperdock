@@ -25,7 +25,7 @@ const MAX_STALL_MS = 1000;
 const now = () => GLib.get_monotonic_time() / 1000;
 
 // the longest main-loop stall since start()
-function watchdog() {
+export function watchdog() {
   let last = now();
   let worst = 0;
   const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 4, () => {
@@ -111,7 +111,7 @@ async function until(h, ms, test) {
 }
 
 // click the stack's item and time what follows
-async function timedOpen(d, dock, h, wd, item) {
+export async function timedOpen(d, dock, h, wd, item) {
   // the dock magnifies under the pointer: chase the icon
   for (let i = 0; i < 3; i++) await d.moveTo(...d.centreOf(item._renderer ?? item));
   wd.reset();

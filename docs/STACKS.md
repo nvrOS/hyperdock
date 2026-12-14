@@ -76,8 +76,32 @@ What happens now:
 
 Up to 1000 files of a stack are listed (it was 200); opening costs the same for ten files and for a thousand.
 
+## Folders inside a Grid dropdown
+
+A sub-folder cell of a Grid shows the folder as a pile of its newest items (up to three, drawn by the same renderer as the dock's piles) with the number of items inside in its corner (`99+` above 99; an empty folder keeps the plain folder icon and says `0`). A click goes into the folder: the title becomes its name, a back button appears at the left of the header, Backspace and Alt+Left go back, and *Open in Files* opens the folder the dropdown is in itself, not its parent with the folder selected. A sub-folder that cannot be listed (no permission) still opens in Files. Esc leaves the dropdown, not the folder level. The List and the Fan do not walk into folders (a folder there opens in Files); expanding a List row in place is ticketed separately.
+
+| Concern | Where |
+|---|---|
+| The levels of the dropdown as an immutable path stack (`enter`, `back`; a path already on the way jumps back to that level), the count badge text, which key presses go back, the explorer command that opens a folder | `stackNav.js` (pure) |
+| The listing of every open level, kept so Back is instant; a newer click or Back wins over work still running; a symlink that leads back up is told from the folders on the way by device and inode (read asynchronously) and jumps back to that level; the levels are not re-read while the dropdown is open | `stackNavigator.js` |
+| Item count and newest items of each sub-folder: names, hidden flags, types and dates only, read until 100 visible entries are seen (at most 5000 entries of any kind), three folders at a time, a folder read once per dropdown | `stackFolderPeek.js` |
+| The queue both of those share: bounded, one run per key, and a cell that is destroyed (scrolled far away, the level left) withdraws its question so a job nobody waits for is dropped before it starts | `stackJobQueue.js` |
+| The pile pictures: `apps/stack-pile.js`, two processes at a time, one picture per folder per dropdown, killed when the dropdown closes; the plain icon shows until a picture arrives | `stackFolderPile.js`, `stackPile.js` (`pileCommand`) |
+| Which cell a point is on and the sub-folder under it (what dropping into a sub-folder cell needs) | `stackHit.js` (`cellAt`, `folderAt`) |
+| Opening costs the same for ten sub-folders and for a hundred: only the cells near the window exist, counts and piles fill in a few at a time | `stackContent.js`, `stackPanel.js` |
+
+## Rubber band in the Grid
+
+Pressing on the empty background of the Grid (a batch header, the unused end of a row) and dragging draws a band; the cells it touches are selected, with Ctrl they are added to the selection the press found, shrinking the band gives cells back, Escape puts the selection back, and a band held at the top or bottom edge of the view scrolls it. A press on a cell is not a band (it is the cell's click and, once the drag-out lands, its file drag); a click on the background changes nothing.
+
+| Concern | Where |
+|---|---|
+| The rectangle, which cells it touches (a binary search on the layout, so a thousand files cost what ten do), the selection it gives, the edge scroll speed | `stackRubberBand.js` (pure) |
+| The press, the pointer followed through the panel's capture phase, the band actor, Escape | `stackBand.js`, `stackContent.js` (`layoutPoint`, `scrollBy`, `setBand`) |
+
 ## Testing
 
 - Pure rules: `tests/stack_*_check.js`, `tests/thumb_queue_check.js` (run by `make test`): batches, the grid's rectangles, which cells are on screen, the thumbnail queue, the listing of a real folder (`stackFolder.js`).
 - Real input: `tools/stacks-shell.sh` boots a nested headless shell on a scratch data dir, clicks the stack items and the entries of their dropdowns with a virtual pointer (a stub `xdg-open` and stub app launchers prove the click arrived), checks the batch headers, the group's order and the single separator, and saves screenshots to `stacks-out/shots`.
 - `D2DA_STACKS_BIG=1 D2DA_STACKS_SCENARIO=stackopen tools/stacks-shell.sh` times the opening (click to first frame, click to all pictures, longest main-loop stall) on Downloads and Screenshots with a fixture of hundreds of files and real full-size PNGs (`tools/stacks-fixture.py`); `D2DA_STACKS_POSITION` (0 bottom, 1 left, 2 right, 3 top) and `D2DA_STACKS_MONITOR` (WxH) vary the dock and the screen.
+- `D2DA_STACKS_SCENARIO=stackint-nav,stackint-band,stackint-piles tools/stacks-shell.sh` drives the folder levels, the rubber band and the sub-folder piles with the real pointer and keyboard (virtual devices): the badges, the title and the back button, Backspace, Alt+Left, Esc, Open in Files through a stub `nautilus`, the band's cells worked out by hand, a band held at the edge, and a hundred sub-folders opening within the grid-speed budget; screenshots land in `stacks-out/shots`.

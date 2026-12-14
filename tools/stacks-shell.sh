@@ -64,7 +64,9 @@ done
 # whose launchers record that they ran
 OPENED=$WORK/opened.txt
 printf '#!/bin/sh\necho "$@" >>"%s"\n' "$OPENED" >"$WORK/bin/xdg-open"
-chmod +x "$WORK/bin/xdg-open"
+# Open in Files and the fan's folders go to the file manager
+cp "$WORK/bin/xdg-open" "$WORK/bin/nautilus"
+chmod +x "$WORK/bin/xdg-open" "$WORK/bin/nautilus"
 for app in calc editor settings; do
 	cat >"$DATA/applications/d2da-stack-recent-$app.desktop" <<EOF
 [Desktop Entry]

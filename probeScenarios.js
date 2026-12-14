@@ -16,6 +16,9 @@ import * as Compat from './compat.js';
 import { layoutScenario, widthScenario } from './layoutScenarios.js';
 import { stacksScenario } from './stackScenarios.js';
 import { stackOpenScenario } from './stackOpenScenarios.js';
+import { stackNavScenario } from './stackNavScenarios.js';
+import { stackBandScenario } from './stackBandScenarios.js';
+import { stackPileScenario } from './stackPileScenarios.js';
 import { appGridPileScenario } from './appGridPileScenarios.js';
 
 let started = false;
@@ -136,6 +139,9 @@ const SCENARIOS = {
   width: (ext) => widthScenario(ext, helpers),
   stacks: (ext) => stacksScenario(ext, helpers),
   stackopen: (ext) => stackOpenScenario(ext, helpers),
+  'stackint-nav': (ext) => stackNavScenario(ext, helpers),
+  'stackint-band': (ext) => stackBandScenario(ext, helpers),
+  'stackint-piles': (ext) => stackPileScenario(ext, helpers),
   appgrid: (ext) => appGridPileScenario(ext, helpers),
 };
 
