@@ -29,6 +29,7 @@ Recovered from the project tickets and the session history (2026-10-11, 2026-10-
 
 - Batches in the dropdown follow the macOS "Group By" idea (date added or kind). Recents has no timestamps (the list is ordered by when an app closed), so it stays one batch.
 - The fan view is an arc of at most N items; batches apply to the Grid and List views.
+- In the fan an entry opens on a click of the left button (press and release without moving beyond the drag threshold); a press alone opens nothing, so a drag can start from it, and the right and middle buttons never open the file (the right click goes to `DockItemList.onItemContext(number, event)`, where the item menu plugs in). The fan takes the same grab as the dropdown: the entry nearest the dock is selected when it opens, Up/Down (Down/Up under a top dock) walk away from and toward the dock, Home/End jump to the nearest/farthest entry, Enter opens the selected entry (More... opens the folder), Esc closes the fan; the selected entry's label carries the accent colour. `fanInteraction.js` is the fan's side of `stackInteraction.js`; `tools/fan-shell.sh` runs the nested-shell scenarios.
 - The built-in Screenshots stack appears once `<Pictures>/Screenshots` exists when the stacks are set up (enable, or a stack setting changes); a folder GNOME creates with the first screenshot is picked up at the next such rebuild. List the folder in `folder-stacks` to have it from the start.
 - The default grouping is by date; "None" restores the flat list.
 
