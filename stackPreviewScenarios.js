@@ -100,9 +100,21 @@ class FakeSushi {
     this._setVisible(false);
   }
 
+  // the Sushi process dies with its window open: no Visible=false is sent
+  crash() {
+    this._cancelPending();
+    this._visible = false;
+    Gio.bus_unown_name(this._owner);
+    this._owner = 0;
+  }
+
+  restart() {
+    this._owner = Gio.bus_own_name_on_connection(Gio.DBus.session, SUSHI_NAME, Gio.BusNameOwnerFlags.NONE, null, null);
+  }
+
   stop() {
     this._cancelPending();
-    Gio.bus_unown_name(this._owner);
+    if (this._owner) Gio.bus_unown_name(this._owner);
     this._exported.unexport();
   }
 }
@@ -255,14 +267,47 @@ async function raceChecks(ctrl, f, h, sushi, events) {
   await h.sleep(1200);
   const eventsBefore = events.visible.length;
   const focusBefore = events.focus.length;
+  const foreignCloses = sushi.closes;
   sushi.openForeign();
   sushi.press(DIRECTION_RIGHT);
   await h.sleep(600);
   h.check(S, 'a foreign Sushi window does not make the dropdown drop its grab', events.visible.length === eventsBefore, events.visible);
   h.check(S, 'its arrow keys do not move an overlay preview', events.focus.length === focusBefore && textOf('d2daStackPreviewTitle') === f.notes.name);
+  ctrl.update(f.wide.number);
+  await h.sleep(800);
   ctrl.close();
-  sushi.dismiss();
-  await h.sleep(300);
+  await h.sleep(500);
+  h.check(S, 'previewing and closing images never closes the foreign window', sushi.closes === foreignCloses && sushi.Visible === true, { closes: sushi.closes });
+
+  // our ShowFile onto a foreign window that is already up swaps its file; the grab must still be released
+  const releasesBefore = events.visible.length;
+  ctrl.open([f.pdf], f.pdf.number);
+  await h.sleep(1500);
+  h.check(S, 'a ShowFile onto an already visible window still releases the dropdown grab', events.visible.length === releasesBefore + 1 && events.visible.at(-1) === true, events.visible);
+  ctrl.close();
+  await h.sleep(500);
+  h.check(S, 'closing then retakes the grab and closes the window we used', events.visible.at(-1) === false && sushi.Visible === false, events.visible);
+
+  // open() onto another Sushi type while our window is up is a swap, not an Esc
+  ctrl.open([f.pdf, f.video], f.pdf.number);
+  await h.sleep(1500);
+  const dismissedBefore = events.dismissed;
+  const swapShown = sushi.shown.length;
+  ctrl.open([f.video], f.video.number);
+  await h.sleep(1500);
+  h.check(S, 'open() onto another Sushi file swaps it without a dismissal', sushi.shown.length === swapShown + 1 && events.dismissed === dismissedBefore && ctrl.isOpen && events.visible.at(-1) === true, { dismissed: events.dismissed });
+  ctrl.close();
+  await h.sleep(500);
+
+  // Sushi dies with our window open: the dropdown must get its grab back
+  ctrl.open([f.pdf], f.pdf.number);
+  await h.sleep(1500);
+  const crashDismissed = events.dismissed;
+  sushi.crash();
+  await h.sleep(1000);
+  h.check(S, 'a Sushi that dies with its window open gives the grab back and ends the preview', events.visible.at(-1) === false && events.dismissed === crashDismissed + 1 && !ctrl.isOpen, { visible: events.visible, dismissed: events.dismissed });
+  sushi.restart();
+  await h.sleep(500);
 
   // Esc inside Sushi while the next file is still being sent ends the preview for good
   ctrl.open([f.pdf, f.video], f.pdf.number);
@@ -289,7 +334,8 @@ async function rotatedPhotoChecks(ctrl, f, h) {
   const picture = pictureOf();
   const [w, h2] = picture?.get_size() ?? [0, 0];
   h.check(S, 'an EXIF-rotated photo gets a portrait box that fits the work area', h2 > w && Math.abs(h2 / w - 2) < 0.02, { w, h: h2 });
-  h.check(S, 'it is drawn from pixels, not from the texture cache (which ignores the orientation)', picture?.content instanceof St.ImageContent, picture?.toString());
+  const [, pixelsW, pixelsH] = picture?.content?.get_preferred_size?.() ?? [false, 0, 0];
+  h.check(S, 'the decoded pixels are upright (portrait for a photo stored landscape)', pixelsH > pixelsW && Math.abs(pixelsH / pixelsW - 2) < 0.02, { pixelsW, pixelsH });
   await h.shot('stackint-preview-rotated');
   ctrl.close();
   await h.sleep(300);

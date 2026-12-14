@@ -19,7 +19,7 @@ const CALL_TIMEOUT_MS = 5000;
 
 const bus = () => Gio.DBus.session;
 
-function dbusCall(name, path, iface, method, parameters, replyType) {
+function dbusCall(name, path, iface, method, parameters, replyType, flags = Gio.DBusCallFlags.NONE) {
   return new Promise((resolve, reject) => {
     bus().call(
       name,
@@ -28,7 +28,7 @@ function dbusCall(name, path, iface, method, parameters, replyType) {
       method,
       parameters,
       replyType,
-      Gio.DBusCallFlags.NONE,
+      flags,
       CALL_TIMEOUT_MS,
       null,
       (conn, res) => {
@@ -52,10 +52,12 @@ export class StackSushi {
     this._onStep = onStep;
     this._onVisible = onVisible;
     this._visible = false;
-    // a ShowFile went out and no Close followed: Sushi may still be starting
-    // up, so `visible` alone cannot tell whether a Close is due
+    // a ShowFile went out and the window has not been hidden since: Sushi may
+    // still be starting up, so `visible` alone cannot tell whether a Close is
+    // due, and a window Files opened must never be closed from here
     this._requested = false;
     this._subscriptions = [];
+    this._watch = 0;
     this._available = false;
   }
 
@@ -118,19 +120,21 @@ export class StackSushi {
       console.warn('d2da: Sushi ShowFile failed', e.message);
       return false;
     }
-    // a window Files already had open only swaps its file: no
-    // PropertiesChanged comes, so read the property once
+    // a window that was already open (Files' own) only swaps its file: no
+    // PropertiesChanged comes, so the property is read and a visible window
+    // is reported even when it was already known to be visible
     await this._readVisible();
     return true;
   }
 
   // Close the window this client asked for, also while it is still starting
-  // up: D-Bus delivers Close after the ShowFile that came before it.
+  // up: D-Bus delivers Close after the ShowFile that came before it. A Close
+  // never starts Sushi just to close it.
   async close() {
-    if (!this._requested && !this._visible) return;
+    if (!this._requested) return;
     this._requested = false;
     try {
-      await dbusCall(this._busName, this._path, INTERFACE, 'Close', null, null);
+      await dbusCall(this._busName, this._path, INTERFACE, 'Close', null, null, Gio.DBusCallFlags.NO_AUTO_START);
     } catch (e) {
       console.warn('d2da: Sushi Close failed', e.message);
     }
@@ -146,20 +150,43 @@ export class StackSushi {
         new GLib.Variant('(ss)', [INTERFACE, 'Visible']),
         new GLib.VariantType('(v)')
       );
-      this._setVisible(reply.deepUnpack()[0].unpack() === true);
+      const visible = reply.deepUnpack()[0].unpack() === true;
+      if (visible && this._visible) this._onVisible(true);
+      else this._setVisible(visible);
     } catch (e) {
       console.warn('d2da: Sushi Visible could not be read', e.message);
     }
   }
 
+  // A window that was up and is gone ends our request; "not visible yet" while
+  // Sushi is still starting up does not.
   _setVisible(visible) {
     if (visible === this._visible) return;
+    if (!visible) this._requested = false;
     this._visible = visible;
     this._onVisible(visible);
   }
 
   _subscribe() {
     if (this._subscriptions.length) return;
+    // a Sushi that dies with its window open never says Visible=false. The
+    // watcher also reports "no owner" when it starts while Sushi is not
+    // running yet, which says nothing: only a loss after an owner counts.
+    let owned = false;
+    this._watch = Gio.bus_watch_name_on_connection(
+      bus(),
+      this._busName,
+      Gio.BusNameWatcherFlags.NONE,
+      () => {
+        owned = true;
+      },
+      () => {
+        if (!owned) return;
+        owned = false;
+        this._requested = false;
+        this._setVisible(false);
+      }
+    );
     this._subscriptions.push(
       bus().signal_subscribe(
         this._busName,
@@ -193,6 +220,8 @@ export class StackSushi {
   destroy() {
     this._subscriptions.forEach((id) => bus().signal_unsubscribe(id));
     this._subscriptions = [];
+    if (this._watch) Gio.bus_unwatch_name(this._watch);
+    this._watch = 0;
     this._visible = false;
     this._requested = false;
   }
